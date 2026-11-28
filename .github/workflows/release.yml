@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   package:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
     name: Сборка и публикация
     runs-on: windows-latest
     steps:
@@ -90,6 +90,10 @@ jobs:
       - name: Восстановление зависимостей
         if: steps.meta.outputs.publish == 'true'
         run: dotnet restore WinState.sln
+      - name: Аудит зависимостей NuGet
+        if: steps.meta.outputs.publish == 'true'
+        shell: pwsh
+        run: ./scripts/audit.ps1
       - name: Сборка
         if: steps.meta.outputs.publish == 'true'
         run: dotnet build WinState.sln --configuration Release --no-restore

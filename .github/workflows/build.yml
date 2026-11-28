@@ -23,7 +23,8 @@ jobs:
       - name: Восстановление зависимостей
         run: dotnet restore WinState.sln
       - name: Аудит зависимостей NuGet
-        run: dotnet list WinState.sln package --vulnerable --include-transitive
+        shell: pwsh
+        run: ./scripts/audit.ps1
       - name: Сборка
         run: dotnet build WinState.sln --configuration Release --no-restore
       - name: Тесты
