@@ -165,10 +165,112 @@ public sealed class WorkspaceControlWorkflowTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailureOrCancellationDuringGitMutationRestoresOriginalValue(bool cancel)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"winstate-workspace-failure-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var manifest = Path.Combine(root, "workspace.json");
+            await File.WriteAllTextAsync(manifest, """
+                {"schemaVersion":1,"name":"Test","git":[{"key":"winstate.test","value":"new"}]}
+                """);
+            var git = new FakeGitClient();
+            await git.WriteGlobalAsync("winstate.test", "old", CancellationToken.None);
+            git.AfterWrite = () =>
+            {
+                git.AfterWrite = null;
+                if (cancel)
+                {
+                    cancellation.Cancel();
+                    throw new OperationCanceledException(cancellation.Token);
+                }
+                throw new IOException("simulated write failure after mutation");
+            };
+            var workflow = new WorkspaceControlWorkflow(Path.Combine(root,"home"), git, new FakeModuleClient());
+            if (cancel)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    workflow.ApplyAsync(manifest, false, false, null, cancellation.Token));
+            else
+            {
+                var report = await workflow.ApplyAsync(manifest, false, false, null, cancellation.Token);
+                Assert.False(report.Succeeded);
+                Assert.True(report.RolledBack);
+            }
+            Assert.Equal("old", await git.ReadGlobalAsync("winstate.test", CancellationToken.None));
+            var status = await workflow.GetStatusAsync(CancellationToken.None);
+            Assert.Equal(0, status.OwnedGitSettings);
+            var path = Assert.IsType<string>(status.LatestTransactionPath);
+            Assert.Contains("failed-rolled-back", await File.ReadAllTextAsync(path));
+            // Второй rollback не должен трогать изменения, сделанные пользователем после восстановления.
+            await git.WriteGlobalAsync("winstate.test", "external", CancellationToken.None);
+            var repeat = await workflow.RollbackAsync(path, CancellationToken.None);
+            Assert.True(repeat.Succeeded);
+            Assert.Equal(0, repeat.RestoredActions);
+            Assert.Equal("external", await git.ReadGlobalAsync("winstate.test", CancellationToken.None));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task NonemptyCreatedDirectoryMakesRollbackPartial()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"winstate-workspace-partial-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var manifest = Path.Combine(root, "workspace.json");
+            await File.WriteAllTextAsync(manifest, """
+                {"schemaVersion":1,"name":"Test","directories":[{"path":"managed"}]}
+                """);
+            var workflow = new WorkspaceControlWorkflow(Path.Combine(root,"home"), new FakeGitClient(), new FakeModuleClient());
+            var execution = await workflow.ApplyAsync(manifest, false, false, null, CancellationToken.None);
+            Assert.True(execution.Succeeded);
+            var foreign = Path.Combine(root, "managed", "external.txt");
+            await File.WriteAllTextAsync(foreign, "do not delete");
+            var rollback = await workflow.RollbackAsync(execution.TransactionPath, CancellationToken.None);
+            Assert.False(rollback.Succeeded);
+            Assert.Equal(1, rollback.SkippedActions);
+            Assert.True(File.Exists(foreign));
+            Assert.Contains("partially-rolled-back", await File.ReadAllTextAsync(execution.TransactionPath));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"schemaVersion\":2,\"resources\":[]}")]
+    [InlineData("{\"schemaVersion\":1,\"resources\":null}")]
+    public async Task InvalidOwnershipLedgerBlocksApply(string json)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"winstate-workspace-ledger-{Guid.NewGuid():N}");
+        var home = Path.Combine(root, "home");
+        var ledger = Path.Combine(home, "ownership", "workspace.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(ledger)!);
+        try
+        {
+            await File.WriteAllTextAsync(ledger, json);
+            var manifest = Path.Combine(root, "workspace.json");
+            await File.WriteAllTextAsync(manifest, """
+                {"schemaVersion":1,"name":"Test","files":[{"path":"managed.txt","content":"test"}]}
+                """);
+            var workflow = new WorkspaceControlWorkflow(home, new FakeGitClient(), new FakeModuleClient());
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                workflow.ApplyAsync(manifest, false, false, null, CancellationToken.None));
+            Assert.False(File.Exists(Path.Combine(root, "managed.txt")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private sealed class FakeGitClient : IGitConfigurationClient
     {
         private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
         public bool IsSupported => true;
+        public Action? AfterWrite { get; set; }
 
         public Task<string?> ReadGlobalAsync(string key, CancellationToken cancellationToken)
         {
@@ -180,6 +282,7 @@ public sealed class WorkspaceControlWorkflowTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             _values[key] = value;
+            AfterWrite?.Invoke();
             return Task.CompletedTask;
         }
 

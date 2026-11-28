@@ -55,7 +55,7 @@ public sealed class CyberTerminalShell
                     .PageSize(MainMenu.Count)
                     .MoreChoicesText("[grey]Use arrows to move through channels[/]")
                     .HighlightStyle(new Style(Color.Black, Color.Green))
-                    .UseConverter(item => $"[bold green]{item.Title}[/]  [grey]// {item.Description}[/]")
+                    .UseConverter(item => $"[bold green]{Markup.Escape(item.Title)}[/]  [grey]// {Markup.Escape(item.Description)}[/]")
                     .AddChoices(MainMenu));
 
             try
@@ -259,11 +259,11 @@ public sealed class CyberTerminalShell
             var selected = AnsiConsole.Prompt(
                 new SelectionPrompt<ProfileCatalogEntry>()
                     .Title("[grey]Choose profile packet for analysis[/]")
-                    .PageSize(Math.Min(15, profiles.Count + 1))
+                    .PageSize(Math.Clamp(profiles.Count + 1, 3, 15))
                     .HighlightStyle(new Style(Color.Black, Color.Green))
                     .UseConverter(item => string.IsNullOrEmpty(item.Path)
-                        ? item.Name
-                        : $"[green]›[/] {item.Name,-32} [grey]{FormatBytes(item.SizeBytes),8}  {item.ModifiedAt:yyyy-MM-dd HH:mm}[/]")
+                        ? Markup.Escape(item.Name)
+                        : $"[green]›[/] {Markup.Escape(item.Name),-32} [grey]{FormatBytes(item.SizeBytes),8}  {item.ModifiedAt:yyyy-MM-dd HH:mm}[/]")
                     .AddChoices(profiles.Concat([back])));
             if (string.IsNullOrEmpty(selected.Path))
             {
@@ -347,7 +347,7 @@ public sealed class CyberTerminalShell
                     .Title("[grey]Select environment operation[/]")
                     .PageSize(5)
                     .HighlightStyle(new Style(Color.Black, Color.Green))
-                    .UseConverter(item => $"[bold green]{item.Title}[/]  [grey]// {item.Description}[/]")
+                    .UseConverter(item => $"[bold green]{Markup.Escape(item.Title)}[/]  [grey]// {Markup.Escape(item.Description)}[/]")
                     .AddChoices(
                         new CyberMenuEntry("plan", "[01] BUILD EXECUTION PLAN", "discover, diff and calculate risk"),
                         new CyberMenuEntry("apply", "[02] PLAN + EXECUTE", "checkpoint, apply, verify and auto-rollback"),
@@ -485,11 +485,11 @@ public sealed class CyberTerminalShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<EnvironmentCheckpointEntry>()
                 .Title("[grey]Select recovery manifest[/]")
-                .PageSize(Math.Min(14, checkpoints.Count + 1))
+                .PageSize(Math.Clamp(checkpoints.Count + 1, 3, 14))
                 .HighlightStyle(new Style(Color.Black, Color.Green))
                 .UseConverter(item => string.IsNullOrEmpty(item.ManifestPath)
-                    ? item.ProfileName
-                    : $"[green]›[/] {item.CreatedAt:yyyy-MM-dd HH:mm:ss}  {item.Status,-16}  {item.ProfileName}  [grey]{item.ActionCount} action(s)[/]")
+                    ? Markup.Escape(item.ProfileName)
+                    : $"[green]›[/] {item.CreatedAt:yyyy-MM-dd HH:mm:ss}  {item.Status,-16}  {Markup.Escape(item.ProfileName)}  [grey]{item.ActionCount} action(s)[/]")
                 .AddChoices(checkpoints.Concat([back])));
         if (string.IsNullOrEmpty(selected.ManifestPath))
         {
@@ -793,11 +793,11 @@ public sealed class CyberTerminalShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<ProfileCatalogEntry>()
                 .Title($"[grey]{Markup.Escape(title)}[/]")
-                .PageSize(Math.Min(15, profiles.Count + 1))
+                .PageSize(Math.Clamp(profiles.Count + 1, 3, 15))
                 .HighlightStyle(new Style(Color.Black, Color.Green))
                 .UseConverter(item => string.IsNullOrEmpty(item.Path)
-                    ? item.Name
-                    : $"[green]›[/] {item.Name,-34} [grey]{FormatBytes(item.SizeBytes),8}[/]")
+                    ? Markup.Escape(item.Name)
+                    : $"[green]›[/] {Markup.Escape(item.Name),-34} [grey]{FormatBytes(item.SizeBytes),8}[/]")
                 .AddChoices(profiles.Concat([back])));
         return string.IsNullOrEmpty(selected.Path) ? null : selected;
     }

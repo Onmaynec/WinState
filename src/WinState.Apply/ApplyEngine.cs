@@ -238,6 +238,15 @@ public sealed class ApplyEngine
                 $"Транзакция {manifest.TransactionId} уже завершена со статусом {manifest.Status}.");
         }
 
+        if (LatestResults(manifest.Results).Any(result =>
+            result.Status is ActionStatus.Running or ActionStatus.Failed
+                or ActionStatus.VerificationFailed or ActionStatus.RollbackFailed
+                or ActionStatus.RolledBack or ActionStatus.Cancelled))
+        {
+            throw new InvalidOperationException(
+                "Транзакция содержит незавершённое действие или откат. Сначала выполните rollback; повторите plan перед новым apply.");
+        }
+
         ValidatePolicy(BuildPlan(manifest.ProfileId, manifest.Plan), manifest.Options);
         ValidateProviders(manifest.Plan);
         return await ContinueAsync(manifestPath, manifest, cancellationToken);
@@ -249,12 +258,13 @@ public sealed class ApplyEngine
     {
         var manifest = await ReadManifestAsync(manifestPath, cancellationToken);
         ValidateProviders(manifest.Plan);
-        var applied = manifest.Results
-            .Where(result => result.Status == ActionStatus.Succeeded)
+        var applied = LatestResults(manifest.Results)
+            .Where(result => NeedsRollback(result.Status))
             .Select(result => result.ActionId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var results = manifest.Results.ToList();
         var rolledBack = await RollbackAppliedAsync(
+            manifestPath,
             manifest,
             applied,
             results,
@@ -319,7 +329,7 @@ public sealed class ApplyEngine
         ApplyTransactionManifest manifest,
         CancellationToken cancellationToken)
     {
-        var completed = manifest.Results
+        var completed = LatestResults(manifest.Results)
             .Where(result => result.Status == ActionStatus.Succeeded)
             .Select(result => result.ActionId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -351,6 +361,14 @@ public sealed class ApplyEngine
                     action.ProviderId,
                     manifest.IsElevated);
                 var actionStartedAt = DateTimeOffset.UtcNow;
+                // Сначала фиксируем намерение: даже если процесс завершится между
+                // мутацией и verification, checkpoint остаётся доступным для rollback.
+                results.Add(new ApplyEngineActionResult(
+                    action.Id, action.ProviderId, ActionStatus.Running, actionStartedAt,
+                    actionStartedAt, "Начато применение.", checkpoint?.BackupReference));
+                manifest = manifest with { Results = results };
+                await WriteManifestAsync(manifestPath, manifest, cancellationToken);
+                completed.Add(action.Id);
                 var applyResult = await executor.ApplyAsync(action, context, cancellationToken);
                 if (applyResult.Status != ActionStatus.Succeeded)
                 {
@@ -408,6 +426,7 @@ public sealed class ApplyEngine
             if (manifest.Options.AutomaticRollback)
             {
                 rolledBack = await RollbackAppliedAsync(
+                    manifestPath,
                     manifest with { Results = results },
                     completed,
                     results,
@@ -416,7 +435,9 @@ public sealed class ApplyEngine
 
             var cancelledManifest = manifest with
             {
-                Status = rolledBack ? TransactionStatus.RolledBack : TransactionStatus.Cancelled,
+                Status = rolledBack ? TransactionStatus.RolledBack :
+                    manifest.Options.AutomaticRollback && completed.Count > 0
+                        ? TransactionStatus.RollbackFailed : TransactionStatus.Cancelled,
                 CompletedAt = DateTimeOffset.UtcNow,
                 Results = results,
                 RebootRequired = rebootRequired
@@ -425,9 +446,27 @@ public sealed class ApplyEngine
             throw;
         }
 
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            succeeded = false;
+            verified = false;
+            var active = LatestResults(results).LastOrDefault(result => result.Status == ActionStatus.Running);
+            if (active is not null)
+            {
+                results.Add(active with
+                {
+                    Status = ActionStatus.Failed,
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    Message = exception.Message
+                });
+            }
+        }
+
         if (!succeeded && manifest.Options.AutomaticRollback)
         {
             rolledBack = await RollbackAppliedAsync(
+                manifestPath,
                 manifest with { Results = results },
                 completed,
                 results,
@@ -441,9 +480,11 @@ public sealed class ApplyEngine
                 : TransactionStatus.Succeeded
             : rolledBack
                 ? TransactionStatus.RolledBack
-                : results.Any(result => result.Status == ActionStatus.VerificationFailed)
-                    ? TransactionStatus.VerificationFailed
-                    : TransactionStatus.Failed;
+                : manifest.Options.AutomaticRollback && completed.Count > 0
+                    ? TransactionStatus.RollbackFailed
+                    : results.Any(result => result.Status == ActionStatus.VerificationFailed)
+                        ? TransactionStatus.VerificationFailed
+                        : TransactionStatus.Failed;
         manifest = manifest with
         {
             Status = status,
@@ -507,6 +548,7 @@ public sealed class ApplyEngine
     }
 
     private async Task<bool> RollbackAppliedAsync(
+        string manifestPath,
         ApplyTransactionManifest manifest,
         IReadOnlySet<string> applied,
         ICollection<ApplyEngineActionResult> results,
@@ -533,6 +575,7 @@ public sealed class ApplyEngine
                     DateTimeOffset.UtcNow,
                     "Checkpoint отсутствует.",
                     null));
+                await WriteManifestAsync(manifestPath, manifest with { Results = results.ToArray() }, CancellationToken.None);
                 continue;
             }
 
@@ -543,10 +586,19 @@ public sealed class ApplyEngine
                     ?? manifest.WorkingDirectory,
                 action.ProviderId,
                 manifest.IsElevated);
-            var rollback = await GetExecutor(action.ProviderId).RollbackAsync(
-                new RollbackAction(action.Id, action.ProviderId, checkpoint.BackupReference),
-                context,
-                cancellationToken);
+            RollbackExecutionResult rollback;
+            try
+            {
+                rollback = await GetExecutor(action.ProviderId).RollbackAsync(
+                    new RollbackAction(action.Id, action.ProviderId, checkpoint.BackupReference),
+                    context,
+                    cancellationToken);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                rollback = new RollbackExecutionResult(false, exception.Message);
+            }
             results.Add(new ApplyEngineActionResult(
                 action.Id,
                 action.ProviderId,
@@ -556,10 +608,20 @@ public sealed class ApplyEngine
                 rollback.Message,
                 checkpoint.BackupReference));
             succeeded &= rollback.Succeeded;
+            await WriteManifestAsync(manifestPath, manifest with { Results = results.ToArray() }, CancellationToken.None);
         }
 
         return succeeded;
     }
+
+    private static IEnumerable<ApplyEngineActionResult> LatestResults(
+        IEnumerable<ApplyEngineActionResult> results)
+        => results.GroupBy(result => result.ActionId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Last());
+
+    private static bool NeedsRollback(ActionStatus status)
+        => status is ActionStatus.Running or ActionStatus.Succeeded or ActionStatus.Failed
+            or ActionStatus.VerificationFailed or ActionStatus.RollbackFailed or ActionStatus.Cancelled;
 
     private static ProviderExecutionContext CreateContext(
         string transactionId,
@@ -737,6 +799,15 @@ public sealed class ApplyEngine
         }
 
         var json = await File.ReadAllTextAsync(path, cancellationToken);
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Transaction manifest должен быть JSON-объектом.");
+        var schema = document.RootElement.EnumerateObject()
+            .FirstOrDefault(property => property.Name.Equals("schemaVersion", StringComparison.OrdinalIgnoreCase));
+        if (schema.Value.ValueKind != JsonValueKind.Number || !schema.Value.TryGetInt32(out var version) || version != 1)
+        {
+            throw new InvalidDataException("Неподдерживаемая schemaVersion транзакции.");
+        }
         return JsonSerializer.Deserialize<ApplyTransactionManifest>(json, JsonOptions)
             ?? throw new InvalidDataException("Transaction manifest повреждён.");
     }

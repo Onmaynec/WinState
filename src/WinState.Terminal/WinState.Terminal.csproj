@@ -6,6 +6,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Spectre.Console" />
+    <InternalsVisibleTo Include="WinState.Apply.Tests" />
   </ItemGroup>
   <PropertyGroup>
     <Description>Интерактивная cyber-панель WinState.</Description>

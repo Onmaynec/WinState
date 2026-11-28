@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Data.Sqlite;
 using WinState.Infrastructure.Configuration;
 using WinState.Storage;
 using Xunit;
@@ -7,6 +8,17 @@ namespace WinState.Storage.Tests;
 
 public sealed class SqliteStateStoreTests
 {
+    [Fact]
+    public async Task NativeSqliteVersionIncludesSecurityFix()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT sqlite_version()";
+        var version = Version.Parse(Assert.IsType<string>(await command.ExecuteScalarAsync()));
+        Assert.True(version >= new Version(3, 50, 2), $"SQLite {version} не содержит необходимого исправления.");
+    }
+
     [Fact]
     public async Task Initialize_is_idempotent_and_creates_expected_schema()
     {

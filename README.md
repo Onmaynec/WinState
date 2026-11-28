@@ -18,9 +18,9 @@
 
 ---
 
-## WinState `1.0.0`
+## WinState `1.0.1`
 
-Первый major stable release добавляет Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
+Версия 1.0.1 стабилизирует транзакции, откат и интерактивные меню Forge. Версия 1.0.0 добавила Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
 
 ```text
 workspace.json → validate → plan → ownership gates
@@ -74,7 +74,7 @@ WinState удаляет только ресурсы из собственног�
 
 ## Откат Workspace
 
-Transaction manifest сохраняется после каждого действия:
+Transaction manifest сохраняет подготовленное исходное состояние до каждого изменения и результат после проверки:
 
 ```text
 <WINSTATE_HOME>/backups/workspace/<transaction-id>/transaction.json
@@ -84,7 +84,7 @@ Transaction manifest сохраняется после каждого дейст
 .\winstate.exe workspace rollback .\transaction.json --yes
 ```
 
-При ошибке apply обратимые действия автоматически откатываются в обратном порядке. Для заменяемых файлов сохраняются backups, а Git config возвращается к исходному значению.
+При ошибке или отмене apply обратимые начатые действия откатываются в обратном порядке. Необратимые действия и неудачные откаты явно отмечаются как частичное восстановление. Для заменяемых файлов сохраняются backups, а Git config возвращается к исходному значению.
 
 ## JSON и Markdown reports
 
@@ -188,11 +188,11 @@ restore → build → tests → CLI/version → profile samples → Forge demo
         → self-contained package smoke
 ```
 
-Stable tag `v1.0.0` публикует обычный GitHub Release и назначает его **Latest**:
+После успешного CI ветки main release workflow публикует новый тег версии и GitHub Release (Latest). Повторная сборка уже опубликованной версии не изменяет релиз. Ручной запуск также поддерживает существующий тег.
 
 ```text
-WinState-1.0.0-win-x64.zip
-WinState-1.0.0-win-arm64.zip
+WinState-1.0.1-win-x64.zip
+WinState-1.0.1-win-arm64.zip
 индивидуальные .sha256
 SHA256SUMS
 ```
@@ -206,6 +206,10 @@ Release pipeline поддерживает Authenticode через защищён
 - ownership не присваивается существующим ресурсам по предположению — только после успешного apply;
 - WinGet inventory не всегда сообщает scope установки;
 - WinState не заменяет полноценное резервное копирование Windows.
+
+## Дальнейшее развитие
+
+См. [дорожную карту](ROADMAP.md).
 
 ## Лицензия
 

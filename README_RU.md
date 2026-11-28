@@ -8,10 +8,10 @@
 
 ## Текущая версия
 
-**`0.7.0-alpha.1` — Package & Feature Forge, WinGet Provider и Windows Optional Features.**
+**`1.0.1` — стабилизация транзакций, Workspace Control и Forge.**
 
 ```text
-Environment + WinGet + DISM Features
+Environment + WinGet + DISM + Windows System + Workspace
 → unified execution graph
 → policy gates → checkpoints → apply → verify
 → resume / reboot pending / cross-provider rollback

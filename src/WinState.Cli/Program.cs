@@ -78,9 +78,9 @@ internal static class WinStateCli
                 _ => Unknown(command)
             };
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
-            Console.Error.WriteLine("[ОТМЕНЕНО] Операция отменена пользователем.");
+            Console.Error.WriteLine($"[ОТМЕНЕНО] {exception.Message}");
             return 130;
         }
         catch (Exception exception) when (exception is IOException

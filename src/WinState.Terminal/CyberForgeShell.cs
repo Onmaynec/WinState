@@ -28,14 +28,7 @@ public sealed class CyberForgeShell
         {
             RenderHeader("FORGE CONTROL FABRIC");
             var channel = AnsiConsole.Prompt(
-                new SelectionPrompt<string>()
-                    .Title("[bold green]SELECT FORGE CHANNEL[/]")
-                    .HighlightStyle(new Style(Color.Black, Color.Green1))
-                    .UseConverter(Markup.Escape)
-                    .AddChoices(
-                        "[01] NEXUS CONTROL FABRIC // transactions, update uplink and legacy control center",
-                        "[02] PACKAGE & FEATURE FORGE // WinGet inventory, DISM features and unified plans",
-                        "[00] DISCONNECT // close secure session"));
+                CreateChannelPrompt());
 
             if (channel.StartsWith("[01]", StringComparison.Ordinal))
             {
@@ -63,15 +56,7 @@ public sealed class CyberForgeShell
             var status = await ReadStatusAsync(cancellationToken);
             RenderStatus(status);
             var operation = AnsiConsole.Prompt(
-                new SelectionPrompt<string>()
-                    .Title("[bold green]SELECT FORGE OPERATION[/]")
-                    .HighlightStyle(new Style(Color.Black, Color.Green1))
-                    .UseConverter(Markup.Escape)
-                    .AddChoices(
-                        "[11] REFRESH INVENTORY // winget list + DISM feature inventory",
-                        "[12] BUILD UNIFIED PLAN // environment + packages + features",
-                        "[13] EXECUTE VERIFIED PLAN // policy gates + checkpoints + verification",
-                        "[00] RETURN // back to Forge Control Fabric"));
+                CreateOperationPrompt());
 
             if (operation.StartsWith("[00]", StringComparison.Ordinal))
             {
@@ -278,14 +263,38 @@ public sealed class CyberForgeShell
         }
 
         var selected = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title("[bold green]SELECT PROFILE[/]")
-                .PageSize(Math.Min(12, profiles.Length))
-                .HighlightStyle(new Style(Color.Black, Color.Green1))
-                .UseConverter(Markup.Escape)
-                .AddChoices(profiles));
+            CreateProfilePrompt(profiles));
         return selected;
     }
+
+    internal static SelectionPrompt<string> CreateChannelPrompt()
+        => new SelectionPrompt<string>()
+                    .Title("[bold green]SELECT FORGE CHANNEL[/]")
+                    .HighlightStyle(new Style(Color.Black, Color.Green1))
+                    .UseConverter(Markup.Escape)
+                    .AddChoices(
+                        "[01] NEXUS CONTROL FABRIC // transactions, update uplink and legacy control center",
+                        "[02] PACKAGE & FEATURE FORGE // WinGet inventory, DISM features and unified plans",
+                        "[00] DISCONNECT // close secure session");
+
+    internal static SelectionPrompt<string> CreateOperationPrompt()
+        => new SelectionPrompt<string>()
+                    .Title("[bold green]SELECT FORGE OPERATION[/]")
+                    .HighlightStyle(new Style(Color.Black, Color.Green1))
+                    .UseConverter(Markup.Escape)
+                    .AddChoices(
+                        "[11] REFRESH INVENTORY // winget list + DISM feature inventory",
+                        "[12] BUILD UNIFIED PLAN // environment + packages + features",
+                        "[13] EXECUTE VERIFIED PLAN // policy gates + checkpoints + verification",
+                        "[00] RETURN // back to Forge Control Fabric");
+
+    internal static SelectionPrompt<string> CreateProfilePrompt(IReadOnlyCollection<string> profiles)
+        => new SelectionPrompt<string>()
+                .Title("[bold green]SELECT PROFILE[/]")
+                .PageSize(Math.Clamp(profiles.Count, 3, 12))
+                .HighlightStyle(new Style(Color.Black, Color.Green1))
+                .UseConverter(Markup.Escape)
+                .AddChoices(profiles);
 
     private IEnumerable<string> DiscoverProfiles()
     {

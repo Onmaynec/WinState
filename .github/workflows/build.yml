@@ -22,6 +22,9 @@ jobs:
           dotnet-version: 8.0.x
       - name: Восстановление зависимостей
         run: dotnet restore WinState.sln
+      - name: Аудит зависимостей NuGet
+        shell: pwsh
+        run: ./scripts/audit.ps1
       - name: Сборка
         run: dotnet build WinState.sln --configuration Release --no-restore
       - name: Тесты
@@ -33,7 +36,8 @@ jobs:
         run: |
           $version = dotnet run --project src/WinState.Cli --configuration Release --no-build -- --version
           if ($LASTEXITCODE -ne 0) { throw "Команда version завершилась ошибкой." }
-          if ($version -notmatch "1.0.0") { throw "Неожиданная версия WinState: $version" }
+          $expected = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          if ("$version".Trim() -cne "WinState $expected") { throw "Неожиданная версия WinState: $version (ожидалась $expected)" }
       - name: Проверка Profile Engine
         shell: pwsh
         run: |
@@ -181,8 +185,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\scripts\package.ps1 -Runtime win-x64 -Version 1.0.0
-          $archive = Join-Path $PWD "artifacts/WinState-1.0.0-win-x64.zip"
+          $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          .\scripts\package.ps1 -Runtime win-x64
+          $archive = Join-Path $PWD "artifacts/WinState-$version-win-x64.zip"
           $checksum = "$archive.sha256"
           if (-not (Test-Path $archive)) { throw "Релизный ZIP не создан." }
           if (-not (Test-Path $checksum)) { throw "SHA-256 не создан." }
@@ -190,3 +195,10 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
           if (-not (Test-Path (Join-Path $extract "winstate.release.json"))) { throw "Release marker отсутствует." }
           if (-not (Test-Path (Join-Path $extract "winstate.exe"))) { throw "Windows apphost отсутствует." }
+          $marker = Get-Content -LiteralPath (Join-Path $extract "winstate.release.json") -Raw | ConvertFrom-Json
+          if ($marker.version -cne $version -or $marker.runtime -cne "win-x64") { throw "Некорректный release marker." }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          $expectedHash = ((Get-Content -LiteralPath $checksum -Raw).Trim() -split '\s+')[0]
+          if ($actual -ne $expectedHash) { throw "SHA-256 не совпадает." }
+          $output = & (Join-Path $extract "winstate.exe") --version
+          if ($LASTEXITCODE -ne 0 -or "$output".Trim() -cne "WinState $version") { throw "Версия пакета не совпадает." }

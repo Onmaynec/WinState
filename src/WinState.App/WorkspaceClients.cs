@@ -81,7 +81,7 @@ public sealed class ProcessGitConfigurationClient : IGitConfigurationClient
 
         var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        await ProcessSupport.WaitForExitAsync(process, cancellationToken);
         return new ProcessResult(process.ExitCode, await outputTask, await errorTask);
     }
 
@@ -175,7 +175,7 @@ public sealed class ProcessPowerShellModuleClient : IPowerShellModuleClient
 
         var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        await ProcessSupport.WaitForExitAsync(process, cancellationToken);
         return new ProcessResult(process.ExitCode, await outputTask, await errorTask);
     }
 
@@ -246,6 +246,26 @@ internal static class ProcessSupport
         catch
         {
             return false;
+        }
+    }
+
+    public static async Task WaitForExitAsync(Process process, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Не разрешаем rollback, пока отменённый дочерний процесс ещё может менять систему.
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            await process.WaitForExitAsync(CancellationToken.None);
+            throw;
         }
     }
 
