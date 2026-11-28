@@ -188,7 +188,7 @@ restore → build → tests → CLI/version → profile samples → Forge demo
         → self-contained package smoke
 ```
 
-Stable tag `v1.0.1` публикует обычный GitHub Release и назначает его **Latest**:
+После успешного CI ветки main release workflow публикует новый тег версии и GitHub Release (Latest). Повторная сборка уже опубликованной версии не изменяет релиз. Ручной запуск также поддерживает существующий тег.
 
 ```text
 WinState-1.0.1-win-x64.zip

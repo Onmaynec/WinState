@@ -4,28 +4,68 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: winstate-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
   package:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
     name: Сборка и публикация
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          fetch-depth: 0
       - name: Подготовка метаданных релиза
         id: meta
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($env:GITHUB_REF_TYPE -ne 'tag' -or -not $tag.StartsWith('v')) { throw 'Публикация разрешена только для тегов v*.' }
-          $version = $tag.TrimStart('v')
           $projectVersion = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось определить commit." }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_run') {
+            $main = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha').Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить main.' }
+            if ($commit -ne $main) {
+              "publish=false" >> $env:GITHUB_OUTPUT
+              Write-Host "Проверенный commit больше не является HEAD main."
+              exit 0
+            }
+            $tag = "v$projectVersion"
+          } else {
+            $tag = $env:GITHUB_REF_NAME
+            if ($env:GITHUB_REF_TYPE -ne 'tag' -or -not $tag.StartsWith('v')) { throw 'Ручная публикация разрешена только для тегов v*.' }
+          }
+          $version = $tag.TrimStart('v')
           if ($version -cne $projectVersion) { throw "Тег $tag не соответствует версии $projectVersion." }
+
+          # Повторные успешные сборки той же версии не заменяют опубликованный Release.
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            "publish=false" >> $env:GITHUB_OUTPUT
+            Write-Host "Релиз $tag уже существует; публикация пропущена."
+            exit 0
+          }
+          git show-ref --verify --quiet "refs/tags/$tag"
+          if ($LASTEXITCODE -eq 0) {
+            $tagCommit = (git rev-parse "$tag^{commit}").Trim()
+            if ($tagCommit -ne $commit) { throw "Тег $tag указывает на другой commit." }
+          }
+          "publish=true" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
           $notes = "docs/releases/$tag.md"
           if (-not (Test-Path $notes)) {
             New-Item (Split-Path $notes) -ItemType Directory -Force | Out-Null
@@ -43,13 +83,21 @@ jobs:
           "title=$title" >> $env:GITHUB_OUTPUT
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "latest=$(((-not $isPrerelease)).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-dotnet@v4
+        if: steps.meta.outputs.publish == 'true'
+        with:
+          dotnet-version: 8.0.x
       - name: Восстановление зависимостей
+        if: steps.meta.outputs.publish == 'true'
         run: dotnet restore WinState.sln
       - name: Сборка
+        if: steps.meta.outputs.publish == 'true'
         run: dotnet build WinState.sln --configuration Release --no-restore
       - name: Тесты
+        if: steps.meta.outputs.publish == 'true'
         run: dotnet test WinState.sln --configuration Release --no-build
       - name: Импорт сертификата Authenticode
+        if: steps.meta.outputs.publish == 'true'
         id: signing
         shell: pwsh
         env:
@@ -73,12 +121,15 @@ jobs:
           "enabled=true" >> $env:GITHUB_OUTPUT
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
       - name: Сборка Windows x64
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         run: .\scripts\package.ps1 -Runtime win-x64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}'
       - name: Сборка Windows ARM64
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         run: .\scripts\package.ps1 -Runtime win-arm64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}'
       - name: Проверка release markers
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         run: |
           foreach ($runtime in @('win-x64', 'win-arm64')) {
@@ -89,6 +140,7 @@ jobs:
             if ([bool]$marker.authenticodeSigned -ne $expectedSigning) { throw "Некорректный Authenticode marker: $runtime" }
           }
       - name: Проверка Windows x64
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         run: |
           $exe = Join-Path $PWD "artifacts/publish-win-x64/winstate.exe"
@@ -101,6 +153,7 @@ jobs:
             if ((Get-FileHash -LiteralPath $archive.FullName).Hash -ne $expectedHash) { throw "Некорректная SHA-256: $archive" }
           }
       - name: Общий файл контрольных сумм
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         run: |
           Get-Content artifacts/*.zip.sha256 | Set-Content artifacts/SHA256SUMS -Encoding utf8
@@ -109,8 +162,11 @@ jobs:
         shell: pwsh
         run: Remove-Item 'Cert:\CurrentUser\My\${{ steps.signing.outputs.thumbprint }}' -Force -ErrorAction SilentlyContinue
       - name: Публикация GitHub Release
+        if: steps.meta.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ steps.meta.outputs.commit }}
           name: ${{ steps.meta.outputs.title }}
           body_path: ${{ steps.meta.outputs.notes }}
           prerelease: ${{ steps.meta.outputs.prerelease }}
