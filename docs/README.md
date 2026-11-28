@@ -13,12 +13,16 @@
 - [📝 Формат профиля](PROFILE_FORMAT.md)
 - [🔌 Провайдеры](PROVIDERS.md)
 - [🛡️ Безопасность](SECURITY.md)
-- [🗺️ План реализации](IMPLEMENTATION_PLAN.md)
+- [Workspace Control](WORKSPACE_CONTROL.md)
+- [Capture и Drift](CAPTURE_DRIFT.md)
+- [Миграции](MIGRATION_POLICY.md)
+- [Дорожная карта](../ROADMAP.md)
+- [План реализации](IMPLEMENTATION_PLAN.md)
 
-Текущий этап: `0.7.0-alpha.1` — Package & Feature Forge и три production providers в одном Unified Apply Engine:
+Текущий этап: `1.0.1` — стабильность транзакций и восстановления, Workspace Control и Forge:
 
 ```text
-environment + packages.winget + windows.features
+environment + packages.winget + windows.features + windows.system
 → unified dependency graph → policy gates → checkpoints
 → apply → verification → resume / rollback / reboot pending
 ```

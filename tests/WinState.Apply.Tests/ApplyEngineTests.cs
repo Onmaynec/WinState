@@ -69,6 +69,67 @@ public sealed class ApplyEngineTests
     }
 
     [Fact]
+    public async Task Verification_failure_rolls_back_the_action_that_changed_state()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a", verifyFailure: true);
+        var engine = new ApplyEngine([executor]);
+        var report = await engine.ExecuteAsync(new ApplyEngineRequest(
+            "profile", directory.Path, directory.Path, [Action("a", "provider-a", RiskLevel.Low)],
+            new ApplyEngineOptions()), CancellationToken.None);
+        Assert.Equal(TransactionStatus.RolledBack, report.Status);
+        Assert.False(executor.Contains("a"));
+        Assert.Contains(report.Results, result => result.Status == ActionStatus.VerificationFailed);
+        Assert.Equal(ActionStatus.RolledBack, report.Results.Last().Status);
+        Assert.Equal(1, executor.RollbackCalls);
+        await engine.RollbackAsync(report.ManifestPath, CancellationToken.None);
+        Assert.Equal(1, executor.RollbackCalls);
+    }
+
+    [Fact]
+    public async Task Cancellation_during_verification_restores_the_inflight_action()
+    {
+        using var directory = new TemporaryDirectory();
+        using var cancellation = new CancellationTokenSource();
+        var executor = new FakeExecutor("provider-a", cancelDuringVerification: cancellation);
+        var engine = new ApplyEngine([executor]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            engine.ExecuteAsync(new ApplyEngineRequest("profile", directory.Path, directory.Path,
+                [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions()), cancellation.Token));
+        Assert.False(executor.Contains("a"));
+        var transaction = Assert.Single(await engine.ListTransactionsAsync(directory.Path, CancellationToken.None));
+        Assert.Equal(TransactionStatus.RolledBack, transaction.Status);
+        Assert.Equal(ActionStatus.RolledBack, transaction.Results.Last().Status);
+    }
+
+    [Fact]
+    public async Task Failed_rollback_is_reported_and_can_be_retried()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a", verifyFailure: true) { FailRollback = true };
+        var engine = new ApplyEngine([executor]);
+        var report = await engine.ExecuteAsync(new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions()), CancellationToken.None);
+        Assert.Equal(TransactionStatus.RollbackFailed, report.Status);
+        Assert.False(report.RolledBack);
+        Assert.True(executor.Contains("a"));
+        executor.FailRollback = false;
+        var retry = await engine.RollbackAsync(report.ManifestPath, CancellationToken.None);
+        Assert.True(retry.RolledBack);
+        Assert.False(executor.Contains("a"));
+    }
+
+    [Fact]
+    public async Task Rollback_rejects_unknown_schema()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = System.IO.Path.Combine(directory.Path, "transaction.json");
+        await File.WriteAllTextAsync(path, """{"schemaVersion":999}""");
+        var engine = new ApplyEngine([new FakeExecutor("provider-a")]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => engine.RollbackAsync(path, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Execute_marks_verified_graph_as_reboot_pending()
     {
         using var directory = new TemporaryDirectory();
@@ -139,12 +200,20 @@ public sealed class ApplyEngineTests
     {
         private readonly HashSet<string> _state = new(StringComparer.OrdinalIgnoreCase);
         private readonly string? _failOn;
+        private readonly bool _verifyFailure;
+        private readonly CancellationTokenSource? _cancelDuringVerification;
 
-        public FakeExecutor(string providerId, string? failOn = null)
+        public FakeExecutor(string providerId, string? failOn = null, bool verifyFailure = false,
+            CancellationTokenSource? cancelDuringVerification = null)
         {
             ProviderId = providerId;
             _failOn = failOn;
+            _verifyFailure = verifyFailure;
+            _cancelDuringVerification = cancelDuringVerification;
         }
+
+        public int RollbackCalls { get; private set; }
+        public bool FailRollback { get; set; }
 
         public string ProviderId { get; }
         public bool IsSupported => true;
@@ -190,9 +259,10 @@ public sealed class ApplyEngineTests
             ProviderExecutionContext context,
             CancellationToken cancellationToken)
         {
+            _cancelDuringVerification?.Cancel();
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(new VerificationResult(
-                _state.Contains(action.Id),
+                !_verifyFailure && _state.Contains(action.Id),
                 _state.Contains(action.Id) ? "verified" : "missing"));
         }
 
@@ -202,6 +272,9 @@ public sealed class ApplyEngineTests
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            RollbackCalls++;
+            if (FailRollback)
+                return Task.FromResult(new RollbackExecutionResult(false, "simulated rollback failure"));
             _state.Remove(action.ActionId);
             return Task.FromResult(new RollbackExecutionResult(true, "rolled back"));
         }

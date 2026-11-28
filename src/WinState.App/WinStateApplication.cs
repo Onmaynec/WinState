@@ -23,7 +23,7 @@ public sealed record ProfileCatalogEntry(
 /// <summary>Композиционный корень и фасад прикладных сценариев WinState.</summary>
 public sealed class WinStateApplication : IAsyncDisposable
 {
-    public const string Version = "1.0.0";
+    public static string Version { get; } = typeof(WinStateApplication).Assembly.GetName().Version!.ToString(3);
 
     private readonly ServiceProvider _services;
 

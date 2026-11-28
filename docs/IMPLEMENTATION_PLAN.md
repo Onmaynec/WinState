@@ -64,7 +64,17 @@
 - условный Authenticode signing stage;
 - stable `1.0.0` release pipeline.
 
+## Этап 11 — исправление стабильности (1.0.1)
+
+- единый источник версии;
+- начатые действия и частичный rollback;
+- проверка ownership, Workspace verification и checkpoint до мутации;
+- регрессионные тесты меню Forge;
+- актуализация release pipeline.
+
 ## Следующие направления после 1.0
+
+Подробный порядок следующих релизов: [ROADMAP.md](../ROADMAP.md).
 
 - YAML-представление Workspace manifest;
 - расширенная работа с PowerShell repositories и offline module cache;

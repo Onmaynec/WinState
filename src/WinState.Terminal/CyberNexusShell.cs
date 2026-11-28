@@ -760,8 +760,9 @@ public sealed class CyberNexusShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
                 .Title("[bold green]SELECT PROFILE PAYLOAD[/]")
-                .PageSize(Math.Min(14, files.Count + 1))
+                .PageSize(Math.Clamp(files.Count + 1, 3, 14))
                 .HighlightStyle(new Style(Color.Black, Color.Green1))
+                .UseConverter(Markup.Escape)
                 .AddChoices(files.Concat([back])));
         return selected == back ? null : selected;
     }
@@ -800,11 +801,11 @@ public sealed class CyberNexusShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<ApplyTransactionManifest>()
                 .Title($"[bold green]{Markup.Escape(title)}[/]")
-                .PageSize(Math.Min(12, transactions.Length + 1))
+                .PageSize(Math.Clamp(transactions.Length + 1, 3, 12))
                 .HighlightStyle(new Style(Color.Black, Color.Green1))
                 .UseConverter(item => item.TransactionId == "← RETURN"
-                    ? item.TransactionId
-                    : $"{item.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm} // {item.TransactionId} // {item.Status}")
+                    ? Markup.Escape(item.TransactionId)
+                    : $"{item.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm} // {Markup.Escape(item.TransactionId)} // {item.Status}")
                 .AddChoices(transactions.Concat([back])));
         return selected.TransactionId == "← RETURN" ? null : selected;
     }
@@ -822,7 +823,7 @@ public sealed class CyberNexusShell
             new SelectionPrompt<MenuItem>()
                 .Title($"[bold green]{Markup.Escape(title)}[/]")
                 .HighlightStyle(new Style(Color.Black, Color.Green1))
-                .UseConverter(item => $"{item.Title} [grey]// {item.Description}[/]")
+                .UseConverter(item => $"{Markup.Escape(item.Title)} [grey]// {Markup.Escape(item.Description)}[/]")
                 .AddChoices(items));
 
     private static async Task RunAnimatedAsync(string operation, Func<Task> action)

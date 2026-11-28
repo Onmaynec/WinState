@@ -1,11 +1,14 @@
 param(
     [string]$Runtime = 'win-x64',
-    [string]$Version = '1.0.0',
+    [string]$Version = '',
     [string]$SigningThumbprint = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
+$projectVersion = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+if (-not $Version) { $Version = $projectVersion }
+if ($Version -cne $projectVersion) { throw "Версия пакета $Version не совпадает с версией проекта $projectVersion." }
 $artifacts = Join-Path $root 'artifacts'
 $output = Join-Path $artifacts ("publish-" + $Runtime)
 $archive = Join-Path $artifacts "WinState-$Version-$Runtime.zip"
@@ -24,7 +27,10 @@ dotnet publish (Join-Path $root 'src\WinState.Cli\WinState.Cli.csproj') `
     -p:PublishSingleFile=false `
     -p:DebugType=None `
     -p:DebugSymbols=false
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish завершился ошибкой." }
 
+$assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $output 'winstate.dll')).Version.ToString(3)
+if ($assemblyVersion -cne $Version) { throw "Версия сборки $assemblyVersion не совпадает с $Version." }
 Copy-Item (Join-Path $root 'README.md') $output
 Copy-Item (Join-Path $root 'LICENSE') $output
 Copy-Item (Join-Path $root 'schemas') $output -Recurse

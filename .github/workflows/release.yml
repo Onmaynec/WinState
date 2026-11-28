@@ -3,6 +3,7 @@ name: Публикация релиза
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -21,7 +22,10 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or -not $tag.StartsWith('v')) { throw 'Публикация разрешена только для тегов v*.' }
           $version = $tag.TrimStart('v')
+          $projectVersion = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          if ($version -cne $projectVersion) { throw "Тег $tag не соответствует версии $projectVersion." }
           $notes = "docs/releases/$tag.md"
           if (-not (Test-Path $notes)) {
             New-Item (Split-Path $notes) -ItemType Directory -Force | Out-Null
@@ -83,6 +87,18 @@ jobs:
             if ($marker.runtime -ne $runtime) { throw "Некорректный runtime marker: $runtime" }
             $expectedSigning = '${{ steps.signing.outputs.enabled }}' -eq 'true'
             if ([bool]$marker.authenticodeSigned -ne $expectedSigning) { throw "Некорректный Authenticode marker: $runtime" }
+          }
+      - name: Проверка Windows x64
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "artifacts/publish-win-x64/winstate.exe"
+          $output = & $exe --version
+          if ($LASTEXITCODE -ne 0 -or "$output".Trim() -cne 'WinState ${{ steps.meta.outputs.version }}') {
+            throw "Проверка версии релизного пакета не пройдена."
+          }
+          foreach ($archive in Get-ChildItem artifacts/*.zip) {
+            $expectedHash = ((Get-Content -LiteralPath "$($archive.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+            if ((Get-FileHash -LiteralPath $archive.FullName).Hash -ne $expectedHash) { throw "Некорректная SHA-256: $archive" }
           }
       - name: Общий файл контрольных сумм
         shell: pwsh

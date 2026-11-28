@@ -1,6 +1,6 @@
 # 🏗️ Архитектура WinState
 
-> Текущий статус: **`0.7.0-alpha.1` — Forge UI, три production providers, Unified Apply Engine и Update Uplink**.
+> Текущий статус: **`1.0.1` — Unified Apply Engine, Workspace Control, Capture/Drift и восстановление**.
 
 ## Общий pipeline
 
@@ -29,6 +29,7 @@ SQLite history + provider backup payloads
 environment        → Windows environment variables и PATH
 packages.winget    → winget.exe package lifecycle
 windows.features   → dism.exe Optional Features
+windows.system     → Registry, Services, Startup, Scheduled Tasks
 ```
 
 Update pipeline отделён от system apply:
@@ -94,12 +95,13 @@ VerifyAsync
 RollbackAsync
 ```
 
-В `0.7` зарегистрированы:
+В Unified Apply Engine зарегистрированы:
 
 ```text
 EnvironmentApplyExecutor     → EnvironmentStateProvider
 WingetApplyExecutor          → WingetPackageProvider
 WindowsFeatureApplyExecutor  → WindowsFeatureProvider
+WindowsSystemApplyExecutor   → WindowsSystemProvider
 ```
 
 Системный доступ дополнительно скрыт за тестируемыми interfaces:
@@ -194,7 +196,7 @@ Apply first action
     └── windows.features/
 ```
 
-Manifest обновляется после каждого verified action через temporary file и atomic replacement.
+Manifest сохраняет Running до вызова провайдера и фиксирует результаты apply, verification и rollback через атомарную замену. Resume блокируется, если последнее состояние действия неопределённое: требуется rollback и новый plan.
 
 ## Forge frontend boundary
 
@@ -231,7 +233,7 @@ File manifest остаётся источником resume, а SQLite — дол
 5. **Policy gates live outside providers.**
 6. **Provider identity exists on every action.**
 7. **Deterministic dependency order.**
-8. **Persist progress after every verified action.**
+8. **Persist intent before mutation and progress after verification.**
 9. **Reverse graph rollback.**
 10. **No silent elevation or reboot.**
 11. **UI is never the source of truth.**
@@ -239,14 +241,11 @@ File manifest остаётся источником resume, а SQLite — дол
 13. **Source checkout is never self-overwritten.**
 14. **Update payload must pass SHA-256 and marker checks.**
 
-## Следующий этап
+## Workspace Control и Capture
 
-`0.8.0-alpha.1` расширит provider set:
+Workspace Control пока имеет собственный workflow в WinState.App:
+JSON manifest → plan → ownership gates → checkpoint → apply → verification → report → rollback.
+Он управляет Git, PowerShell modules и UTF-8 файлами/каталогами. Транзакции записываются до мутации; ownership сохраняется после проверки результата.
+Capture экспортирует поддерживаемые ресурсы, Drift строит план в режиме чтения.
 
-```text
-allowlisted Registry
-Windows Services
-Startup entries
-Scheduled Tasks
-→ ownership markers → backup payloads → unified verification/rollback
-```
+Следующий этап — [Transaction Engine 2.0](../ROADMAP.md): переход к общей транзакционной модели, межпроцессным блокировкам и восстановлению после аварии.

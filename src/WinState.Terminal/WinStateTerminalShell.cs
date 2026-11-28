@@ -46,7 +46,7 @@ public sealed class WinStateTerminalShell
                     .Title("[bold white]Выберите раздел[/]")
                     .PageSize(MainMenu.Count)
                     .HighlightStyle(new Style(Color.Black, Color.Cyan1))
-                    .UseConverter(item => $"{item.Title} [grey]— {item.Description}[/]")
+                    .UseConverter(item => $"{Markup.Escape(item.Title)} [grey]— {Markup.Escape(item.Description)}[/]")
                     .AddChoices(MainMenu));
 
             switch (selected.Id)
@@ -171,11 +171,11 @@ public sealed class WinStateTerminalShell
             var selected = AnsiConsole.Prompt(
                 new SelectionPrompt<ProfileCatalogEntry>()
                     .Title("[bold white]Выберите профиль для проверки[/]")
-                    .PageSize(Math.Min(12, profiles.Count + 1))
+                    .PageSize(Math.Clamp(profiles.Count + 1, 3, 12))
                     .HighlightStyle(new Style(Color.Black, Color.Cyan1))
                     .UseConverter(item => string.IsNullOrEmpty(item.Path)
-                        ? item.Name
-                        : $"{item.Name} [grey]· {item.SizeBytes} bytes[/]")
+                        ? Markup.Escape(item.Name)
+                        : $"{Markup.Escape(item.Name)} [grey]· {item.SizeBytes} bytes[/]")
                     .AddChoices(profiles.Concat([back])));
 
             if (string.IsNullOrEmpty(selected.Path))
@@ -273,7 +273,7 @@ public sealed class WinStateTerminalShell
                     .Title("[bold white]Выберите операцию[/]")
                     .PageSize(4)
                     .HighlightStyle(new Style(Color.Black, Color.Cyan1))
-                    .UseConverter(item => $"{item.Title} [grey]— {item.Description}[/]")
+                    .UseConverter(item => $"{Markup.Escape(item.Title)} [grey]— {Markup.Escape(item.Description)}[/]")
                     .AddChoices(
                         new MenuEntry("plan", "План и применение", "Выбрать профиль, увидеть diff и применить"),
                         new MenuEntry("status", "Текущее состояние", "Количество User/Machine variables и PATH"),
@@ -443,11 +443,11 @@ public sealed class WinStateTerminalShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<EnvironmentCheckpointEntry>()
                 .Title("[bold white]Выберите checkpoint[/]")
-                .PageSize(Math.Min(12, checkpoints.Count + 1))
+                .PageSize(Math.Clamp(checkpoints.Count + 1, 3, 12))
                 .HighlightStyle(new Style(Color.Black, Color.Cyan1))
                 .UseConverter(item => string.IsNullOrEmpty(item.ManifestPath)
-                    ? item.ProfileName
-                    : $"{item.CreatedAt:yyyy-MM-dd HH:mm} · {item.ProfileName} · {item.Status} · {item.ActionCount} actions")
+                    ? Markup.Escape(item.ProfileName)
+                    : $"{item.CreatedAt:yyyy-MM-dd HH:mm} · {Markup.Escape(item.ProfileName)} · {item.Status} · {item.ActionCount} actions")
                 .AddChoices(checkpoints.Concat([back])));
         if (string.IsNullOrEmpty(selected.ManifestPath))
         {
@@ -513,11 +513,11 @@ public sealed class WinStateTerminalShell
         var selected = AnsiConsole.Prompt(
             new SelectionPrompt<ProfileCatalogEntry>()
                 .Title($"[bold white]{Markup.Escape(title)}[/]")
-                .PageSize(Math.Min(12, profiles.Count + 1))
+                .PageSize(Math.Clamp(profiles.Count + 1, 3, 12))
                 .HighlightStyle(new Style(Color.Black, Color.Cyan1))
                 .UseConverter(item => string.IsNullOrEmpty(item.Path)
-                    ? item.Name
-                    : $"{item.Name} [grey]· {item.SizeBytes} bytes[/]")
+                    ? Markup.Escape(item.Name)
+                    : $"{Markup.Escape(item.Name)} [grey]· {item.SizeBytes} bytes[/]")
                 .AddChoices(profiles.Concat([back])));
         return string.IsNullOrEmpty(selected.Path) ? null : selected;
     }
