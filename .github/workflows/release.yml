@@ -52,13 +52,15 @@ jobs:
           if ($version -cne $projectVersion) { throw "Тег $tag не соответствует версии $projectVersion." }
 
           # Повторные успешные сборки той же версии не заменяют опубликованный Release.
-          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null | Out-Null
+          $releaseProbe = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --silent 2>&1
           if ($LASTEXITCODE -eq 0) {
             "publish=false" >> $env:GITHUB_OUTPUT
             Write-Host "Релиз $tag уже существует; публикация пропущена."
             exit 0
           }
+          if (($releaseProbe | Out-String) -notmatch 'HTTP 404') { throw "Не удалось проверить наличие релиза: $releaseProbe" }
           git show-ref --verify --quiet "refs/tags/$tag"
+          if ($LASTEXITCODE -notin 0, 1) { throw "Не удалось проверить тег." }
           if ($LASTEXITCODE -eq 0) {
             $tagCommit = (git rev-parse "$tag^{commit}").Trim()
             if ($tagCommit -ne $commit) { throw "Тег $tag указывает на другой commit." }
@@ -83,6 +85,7 @@ jobs:
           "title=$title" >> $env:GITHUB_OUTPUT
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "latest=$(((-not $isPrerelease)).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          exit 0
       - uses: actions/setup-dotnet@v4
         if: steps.meta.outputs.publish == 'true'
         with:
