@@ -47,6 +47,8 @@ public sealed class EnvironmentApplyExecutor : IApplyProviderExecutor
 
     public string ProviderId => EnvironmentProfileMapper.ProviderId;
     public bool IsSupported => _provider.IsSupported;
+    public Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => ProviderRevalidation.ValidateAsync(_provider, action, context, cancellationToken);
     public Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.PrepareRollbackAsync(action, context, cancellationToken);
     public Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.ApplyAsync(action, context, cancellationToken);
     public Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.VerifyAsync(action, context, cancellationToken);
@@ -64,6 +66,8 @@ public sealed class WingetApplyExecutor : IApplyProviderExecutor
 
     public string ProviderId => WingetProfileMapper.ProviderId;
     public bool IsSupported => _provider.IsSupported;
+    public Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => ProviderRevalidation.ValidateAsync(_provider, action, context, cancellationToken);
     public Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.PrepareRollbackAsync(action, context, cancellationToken);
     public Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.ApplyAsync(action, context, cancellationToken);
     public Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.VerifyAsync(action, context, cancellationToken);
@@ -81,6 +85,8 @@ public sealed class WindowsFeatureApplyExecutor : IApplyProviderExecutor
 
     public string ProviderId => WindowsFeatureProfileMapper.ProviderId;
     public bool IsSupported => _provider.IsSupported;
+    public Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => ProviderRevalidation.ValidateAsync(_provider, action, context, cancellationToken);
     public Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.PrepareRollbackAsync(action, context, cancellationToken);
     public Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.ApplyAsync(action, context, cancellationToken);
     public Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.VerifyAsync(action, context, cancellationToken);
@@ -98,6 +104,8 @@ public sealed class WindowsSystemApplyExecutor : IApplyProviderExecutor
 
     public string ProviderId => WindowsSystemProfileMapper.ProviderId;
     public bool IsSupported => _provider.IsSupported;
+    public Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => ProviderRevalidation.ValidateAsync(_provider, action, context, cancellationToken);
     public Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.PrepareRollbackAsync(action, context, cancellationToken);
     public Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.ApplyAsync(action, context, cancellationToken);
     public Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.VerifyAsync(action, context, cancellationToken);
@@ -105,6 +113,31 @@ public sealed class WindowsSystemApplyExecutor : IApplyProviderExecutor
 }
 
 /// <summary>Собирает Environment, WinGet, Optional Features и Windows System Control в одну транзакцию.</summary>
+internal static class ProviderRevalidation
+{
+    public static async Task ValidateAsync(IStateProvider provider, PlannedAction action,
+        ProviderExecutionContext context, CancellationToken cancellationToken)
+    {
+        var discovery = await provider.DiscoverAsync(new ProviderContext(
+            context.TransactionId, context.IsElevated, context.BackupDirectory), cancellationToken);
+        if (discovery.Diagnostics.Any(item => item.Code.Contains("failed", StringComparison.OrdinalIgnoreCase)
+            || !item.IsWarning))
+            throw new InvalidOperationException($"Не удалось повторно проверить provider {provider.Id}.");
+        var plan = await provider.PlanAsync(new DesiredProviderState([action.Resource]),
+            new CurrentProviderState(discovery.Resources),
+            new PlanningContext(false, false, context.TransactionId), cancellationToken);
+        var current = plan.SingleOrDefault(item => item.Id == action.Id);
+        // PATH actions share a list. Other planned actions can legitimately alter index/count.
+        var properties = action.CurrentProperties.Where(pair =>
+            action.Resource.ResourceType != EnvironmentProfileMapper.PathResourceType
+            || pair.Key is not ("index" or "count")).ToArray();
+        if (current is null || current.Operation != action.Operation
+            || properties.Any(pair => !current.CurrentProperties.TryGetValue(pair.Key, out var value)
+                || value != pair.Value))
+            throw new InvalidOperationException($"Ресурс {action.Resource.Identity} изменился после построения плана; создайте новый план.");
+    }
+}
+
 public sealed class UnifiedApplyWorkflow
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -273,7 +306,7 @@ public sealed class UnifiedApplyWorkflow
                 Path.Combine(_options.HomeDirectory, "backups"),
                 plan.Plan.OrderedActions,
                 options,
-                isElevated),
+                isElevated && ApplyEngine.IsAdministrator()),
             cancellationToken);
         await RecordHistoryAsync(report, "unified-apply", cancellationToken);
         return report;
@@ -281,6 +314,7 @@ public sealed class UnifiedApplyWorkflow
 
     public async Task<ApplyEngineReport> ResumeAsync(string manifestPath, CancellationToken cancellationToken)
     {
+        RequireCurrentHome(manifestPath);
         var report = await _engine.ResumeAsync(manifestPath, cancellationToken);
         await RecordHistoryAsync(report, "resume", cancellationToken);
         return report;
@@ -288,9 +322,35 @@ public sealed class UnifiedApplyWorkflow
 
     public async Task<ApplyEngineReport> RollbackAsync(string manifestPath, CancellationToken cancellationToken)
     {
+        RequireCurrentHome(manifestPath);
         var report = await _engine.RollbackAsync(manifestPath, cancellationToken);
         await RecordHistoryAsync(report, "unified-rollback", cancellationToken);
         return report;
+    }
+
+    private void RequireCurrentHome(string manifestPath)
+    {
+        var root = TransactionSafety.RootForManifest(manifestPath);
+        if (!Path.GetFullPath(Path.Combine(_options.HomeDirectory, "backups")).Equals(root,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException("Журнал не принадлежит текущему home.");
+    }
+
+    public Task<IReadOnlyList<ApplyTransactionManifest>> ListTransactionsAsync(CancellationToken cancellationToken)
+        => _engine.ListTransactionsAsync(Path.Combine(_options.HomeDirectory, "backups"), cancellationToken);
+
+    public Task<ApplyTransactionManifest> InspectAsync(string id, CancellationToken cancellationToken)
+        => _engine.InspectAsync(TransactionPath(id), cancellationToken);
+
+    public Task<ApplyTransactionManifest> RecoverAsync(string id, CancellationToken cancellationToken)
+        => _engine.RecoverAsync(TransactionPath(id), cancellationToken);
+
+    public string TransactionPath(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || !id.StartsWith("txn-", StringComparison.Ordinal)
+            || id.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
+            throw new ArgumentException("Некорректный transaction id.");
+        return Path.Combine(_options.HomeDirectory, "backups", "transactions", id, "transaction.json");
     }
 
     public async Task<UnifiedApplyStatusReport> GetStatusAsync(CancellationToken cancellationToken)
@@ -298,13 +358,7 @@ public sealed class UnifiedApplyWorkflow
         var transactions = await _engine.ListTransactionsAsync(
             Path.Combine(_options.HomeDirectory, "backups"),
             cancellationToken);
-        var resumable = transactions.Count(transaction =>
-            transaction.Status is Domain.Transactions.TransactionStatus.Planned
-                or Domain.Transactions.TransactionStatus.Running
-                or Domain.Transactions.TransactionStatus.Partial
-                or Domain.Transactions.TransactionStatus.Failed
-                or Domain.Transactions.TransactionStatus.VerificationFailed
-                or Domain.Transactions.TransactionStatus.Cancelled);
+        var resumable = transactions.Count(ApplyEngine.CanResume);
         var rebootPending = transactions.Count(transaction =>
             transaction.Status == Domain.Transactions.TransactionStatus.SucceededRebootPending);
         return new UnifiedApplyStatusReport(

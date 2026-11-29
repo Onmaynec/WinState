@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using WinState.App;
+using WinState.Apply;
 using WinState.App.Diagnostics;
 using WinState.Terminal;
 
@@ -71,6 +72,7 @@ internal static class WinStateCli
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "workspace" => await WorkspaceAsync(application, invocation, cancellationToken),
+                "transaction" => await TransactionAsync(application, invocation, cancellationToken),
                 "update" => await UpdateAsync(application, invocation, cancellationToken),
                 "environment" or "env" => await EnvironmentAsync(application, invocation, cancellationToken),
                 "config" => Config(application, invocation.Arguments),
@@ -89,7 +91,8 @@ internal static class WinStateCli
             or InvalidDataException
             or InvalidOperationException
             or PlatformNotSupportedException
-            or JsonException)
+            or JsonException
+            or WinState.Domain.Providers.ProcessTerminationException)
         {
             Console.Error.WriteLine($"[ОШИБКА] {exception.Message}");
             return 4;
@@ -429,6 +432,57 @@ internal static class WinStateCli
         }
     }
 
+    private static async Task<int> TransactionAsync(WinStateApplication application, CliInvocation invocation,
+        CancellationToken cancellationToken)
+    {
+        var args = invocation.Arguments;
+        var subcommand = args.Count > 1 ? args[1].ToLowerInvariant() : "list";
+        if (subcommand == "list" && args.Count <= 2)
+        {
+            var transactions = await application.ListTransactionsAsync(cancellationToken);
+            if (transactions.Count == 0)
+                Console.WriteLine("Транзакции Unified Apply не найдены.");
+            foreach (var item in transactions)
+                Console.WriteLine($"{item.StartedAt:u}  {item.Status,-24}  {item.TransactionId}  {item.ProfileId}");
+            return 0;
+        }
+        if (args.Count != 3 || subcommand is not ("inspect" or "recover" or "resume" or "rollback"))
+        {
+            Console.Error.WriteLine("Использование: winstate transaction list|inspect <id>|recover <id>|resume <id> --yes|rollback <id> --yes");
+            return 2;
+        }
+        var id = args[2];
+        if (subcommand is "inspect" or "recover")
+        {
+            var manifest = subcommand == "inspect"
+                ? await application.InspectTransactionAsync(id, cancellationToken)
+                : await application.RecoverTransactionAsync(id, cancellationToken);
+            // Do not print full plan payload, which can contain sensitive configuration.
+            Console.WriteLine($"Транзакция: {manifest.TransactionId}  Схема: {manifest.SchemaVersion}  Статус: {manifest.Status}");
+            Console.WriteLine($"Профиль: {manifest.ProfileId}  Действий: {manifest.Plan.Count}  Checkpoints: {manifest.Checkpoints.Count}");
+            var latest = manifest.Results.GroupBy(item => item.ActionId).ToDictionary(group => group.Key, group => group.Last());
+            foreach (var action in manifest.Plan)
+                Console.WriteLine($"[{(latest.TryGetValue(action.Id, out var result) ? result.Status.ToString() : "Pending")}] {action.ProviderId}: {action.Id}");
+            Console.WriteLine(ApplyEngine.CanResume(manifest) ? "Resume доступен." :
+                "Resume недоступен; проверьте статус, при необходимости выполните rollback.");
+            return 0;
+        }
+        if (!invocation.AssumeYes)
+        {
+            Console.Error.WriteLine("[ЗАЩИТА] Resume и rollback требуют --yes.");
+            return 2;
+        }
+        var path = application.TransactionPath(id);
+        var report = subcommand == "resume"
+            ? await application.ResumeUnifiedApplyAsync(path, cancellationToken)
+            : await application.RollbackUnifiedApplyAsync(path, cancellationToken);
+        Console.WriteLine($"{report.TransactionId}  {report.Status}");
+        foreach (var result in report.Results)
+            Console.WriteLine($"[{result.Status}] {result.ActionId}: {result.Message}");
+        Console.WriteLine(report.Message);
+        return report.Succeeded ? 0 : 7;
+    }
+
     private static async Task<int> UpdateAsync(
         WinStateApplication application,
         CliInvocation invocation,
@@ -723,7 +777,7 @@ internal static class WinStateCli
     private static void PrintHelp()
     {
         Console.WriteLine("""
-        WINSTATE 1.0
+        WINSTATE 1.1
         Управление конфигурацией Windows и рабочего окружения как кодом.
 
         Основные команды:
@@ -745,6 +799,13 @@ internal static class WinStateCli
           winstate workspace apply <manifest>       Применить после просмотра плана
                     --yes [--allow-modules] [--allow-delete]
           winstate workspace rollback <transaction> Восстановить обратимые действия с --yes
+
+        Transaction Engine 2.0:
+          winstate transaction list                 Список общих транзакций
+          winstate transaction inspect <id>         Состояние и контрольные точки
+          winstate transaction recover <id>         Сверить незавершённое действие с системой
+          winstate transaction resume <id> --yes    Продолжить подтверждённую транзакцию
+          winstate transaction rollback <id> --yes  Восстановить контрольные точки
 
         Система и восстановление:
           winstate environment status               Показать состояние Environment Provider

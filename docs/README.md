@@ -19,7 +19,7 @@
 - [Дорожная карта](../ROADMAP.md)
 - [План реализации](IMPLEMENTATION_PLAN.md)
 
-Текущий этап: `1.0.1` — стабильность транзакций и восстановления, Workspace Control и Forge:
+Текущий этап: `1.1.0` — Transaction Engine 2.0, единые журналы и восстановление:
 
 ```text
 environment + packages.winget + windows.features + windows.system

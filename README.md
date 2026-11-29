@@ -18,9 +18,19 @@
 
 ---
 
-## WinState `1.0.1`
+## WinState `1.1.0`
 
-Версия 1.0.1 стабилизирует транзакции, откат и интерактивные меню Forge. Версия 1.0.0 добавила Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
+Версия 1.1.0 объединяет Workspace, Environment и Unified Apply: durable checkpoints, SHA-256, блокировка и восстановление по transaction ID. Версия 1.0.0 добавила Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
+
+```powershell
+winstate transaction list
+winstate transaction inspect <id>
+winstate transaction recover <id>
+winstate transaction resume <id> --yes
+winstate transaction rollback <id> --yes
+```
+
+[Как устроено восстановление и его ограничения](docs/releases/v1.1.0.md).
 
 ```text
 workspace.json → validate → plan → ownership gates
@@ -77,7 +87,7 @@ WinState удаляет только ресурсы из собственног�
 Transaction manifest сохраняет подготовленное исходное состояние до каждого изменения и результат после проверки:
 
 ```text
-<WINSTATE_HOME>/backups/workspace/<transaction-id>/transaction.json
+<WINSTATE_HOME>/backups/transactions/<transaction-id>/transaction.json
 ```
 
 ```powershell
@@ -191,8 +201,8 @@ restore → build → tests → CLI/version → profile samples → Forge demo
 После успешного CI ветки main release workflow публикует новый тег версии и GitHub Release (Latest). Повторная сборка уже опубликованной версии не изменяет релиз. Ручной запуск также поддерживает существующий тег.
 
 ```text
-WinState-1.0.1-win-x64.zip
-WinState-1.0.1-win-arm64.zip
+WinState-1.1.0-win-x64.zip
+WinState-1.1.0-win-arm64.zip
 индивидуальные .sha256
 SHA256SUMS
 ```

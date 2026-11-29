@@ -2,6 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using WinState.Apply;
+using WinState.Domain.Configuration;
+using WinState.Domain.Planning;
+using WinState.Domain.Providers;
+using WinState.Domain.Resources;
 
 namespace WinState.App;
 
@@ -114,114 +119,173 @@ public sealed class WorkspaceControlWorkflow
         string? reportDirectory,
         CancellationToken cancellationToken)
     {
-        var startedAt = DateTimeOffset.UtcNow;
         var loaded = await LoadManifestAsync(manifestPath, cancellationToken);
         var plan = await PlanLoadedAsync(loaded, reportDirectory, cancellationToken);
         EnsurePlanAllowed(plan, allowPowerShellModules, allowDelete);
-        var transactionId = $"workspace-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-        var transactionDirectory = Path.Combine(_homeDirectory, "backups", "workspace", transactionId);
-        var transactionPath = Path.Combine(transactionDirectory, "transaction.json");
-        Directory.CreateDirectory(transactionDirectory);
-
-        var ownership = await LoadOwnershipAsync(cancellationToken);
-        var transaction = new WorkspaceTransaction
-        {
-            SchemaVersion = TransactionSchemaVersion,
-            TransactionId = transactionId,
-            ManifestPath = loaded.FullPath,
-            Name = loaded.Manifest.Name,
-            StartedAt = startedAt,
-            Status = "running"
-        };
-        await SaveTransactionAsync(transactionPath, transaction, cancellationToken);
-
-        var messages = new List<string>();
-        var applied = 0;
-        var failed = 0;
-        var rolledBack = false;
-        Exception? failure = null;
-
+        var actions = new List<PlannedAction>();
         foreach (var action in plan.Actions)
         {
-            var ownershipKey = OwnershipKeyForAction(action);
+            byte[]? bytes = null;
+            WorkspacePowerShellModule? module = null;
+            if (action.Provider == "powershell.modules")
+                module = loaded.Manifest.PowerShellModules.Single(item =>
+                    item.Name.Equals(action.Resource, StringComparison.OrdinalIgnoreCase));
+            else if (action.Provider == "files.managed" && !action.Destructive
+                && !action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
+            {
+                var file = loaded.Manifest.Files.Single(item =>
+                    PathEquals(ResolveManagedPath(item.Path, loaded.Directory), action.Resource));
+                bytes = await ResolveDesiredFileBytesAsync(file, loaded.Directory, cancellationToken);
+                if (!string.Equals(Sha256(bytes), action.Desired, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Исходный файл изменился после построения плана.");
+            }
+            var payload = new WorkspacePayload(action, bytes, module);
+            actions.Add(new PlannedAction
+            {
+                Id = action.Id,
+                ProviderId = WorkspaceExecutor.Id,
+                Resource = new StateResource
+                {
+                    ProviderId = WorkspaceExecutor.Id,
+                    ResourceType = action.Provider,
+                    Identity = OwnershipKeyForAction(action),
+                    State = action.Destructive ? DesiredState.Absent : DesiredState.Present,
+                    Properties = new Dictionary<string, StateValue>
+                    {
+                        ["payload"] = StateValue.From(JsonSerializer.Serialize(payload, JsonOptions))
+                    }
+                },
+                Operation = action.Destructive ? ActionType.Remove : ActionType.Modify,
+                Risk = action.Destructive ? RiskLevel.High : action.Risk == "Низкий" ? RiskLevel.Low : RiskLevel.Medium,
+                SupportsRollback = action.SupportsRollback,
+                DependsOn = actions.Count == 0 ? Array.Empty<string>() : [actions[^1].Id],
+                Explanation = action.Explanation
+            });
+        }
+
+        var execution = await CreateEngine().ExecuteAsync(new ApplyEngineRequest(
+            plan.Name, loaded.Directory, Path.Combine(_homeDirectory, "backups"), actions,
+            new ApplyEngineOptions { AllowIrreversible = allowPowerShellModules }), cancellationToken);
+        var report = new WorkspaceExecutionReport(execution.TransactionId, loaded.FullPath, plan.Name,
+            execution.StartedAt, execution.CompletedAt, execution.Succeeded, execution.RolledBack,
+            execution.Results.Count(item => item.Status == ActionStatus.Succeeded),
+            execution.Succeeded ? 0 : Math.Max(1, execution.Results
+                .Where(item => item.Status is ActionStatus.Failed or ActionStatus.VerificationFailed or ActionStatus.RollbackFailed)
+                .Select(item => item.ActionId).Distinct().Count()),
+            execution.ManifestPath, null, null,
+            execution.Results.Select(item => $"[{item.Status}] {item.ActionId}: {item.Message}")
+                .Append(execution.Message).ToArray());
+        return await WriteExecutionReportsAsync(report, reportDirectory, CancellationToken.None);
+    }
+
+    internal IApplyProviderExecutor CreateExecutor() => new WorkspaceExecutor(this);
+
+    private ApplyEngine CreateEngine() => new([CreateExecutor()]);
+
+    private sealed record WorkspacePayload(WorkspaceAction Action, byte[]? Bytes, WorkspacePowerShellModule? Module);
+
+    private sealed class WorkspaceExecutor(WorkspaceControlWorkflow owner) : IApplyProviderExecutor
+    {
+        public const string Id = "workspace";
+        public string ProviderId => Id;
+        public bool IsSupported => true;
+
+        private static WorkspacePayload Decode(PlannedAction action)
+            => JsonSerializer.Deserialize<WorkspacePayload>(action.Resource.Properties["payload"].Value!, JsonOptions)
+                ?? throw new InvalidDataException("Workspace action payload повреждён.");
+
+        private static string CheckpointPath(PlannedAction action, ProviderExecutionContext context)
+            => Path.Combine(context.BackupDirectory, action.Id + ".json");
+
+        public async Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context,
+            CancellationToken cancellationToken)
+        {
+            var payload = Decode(action);
+            var workspace = payload.Action;
+            var ownership = await owner.LoadOwnershipAsync(cancellationToken);
+            await owner.ValidateActionAsync(workspace, payload.Bytes, ownership, cancellationToken);
+        }
+
+        public async Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action,
+            ProviderExecutionContext context, CancellationToken cancellationToken)
+        {
+            var payload = Decode(action);
+            var workspace = payload.Action;
+            var ownership = await owner.LoadOwnershipAsync(cancellationToken);
             var entry = new WorkspaceTransactionEntry
             {
-                ActionId = action.Id,
-                Provider = action.Provider,
-                Operation = action.Operation,
-                Resource = action.Resource,
-                SupportsRollback = action.SupportsRollback,
-                WasOwned = Owns(ownership, ownershipKey)
+                ActionId = workspace.Id,
+                Provider = workspace.Provider,
+                Operation = workspace.Operation,
+                Resource = workspace.Resource,
+                SupportsRollback = workspace.SupportsRollback,
+                WasOwned = Owns(ownership, OwnershipKeyForAction(workspace)),
+                DesiredValue = workspace.Desired
             };
-            transaction.Actions.Add(entry);
+            await owner.PrepareActionAsync(workspace, payload.Bytes, entry, context.BackupDirectory, ownership, cancellationToken);
+            var path = CheckpointPath(action, context);
+            await WriteJsonAtomicallyAsync(path, entry, cancellationToken);
+            return new RollbackPreparationResult(true, path, "Workspace checkpoint создан.");
+        }
 
+        public async Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context,
+            CancellationToken cancellationToken)
+        {
+            var payload = Decode(action);
+            var ownership = await owner.LoadOwnershipAsync(cancellationToken);
+            await owner.ValidateActionAsync(payload.Action, payload.Bytes, ownership, cancellationToken);
+            if (action.SupportsRollback)
+            {
+                var entry = JsonSerializer.Deserialize<WorkspaceTransactionEntry>(
+                    await File.ReadAllTextAsync(CheckpointPath(action, context), cancellationToken), JsonOptions)
+                    ?? throw new InvalidDataException("Workspace checkpoint повреждён.");
+                if (entry.BackupPath is not null && !string.Equals(entry.BackupSha256,
+                    await TransactionSafety.HashAsync(entry.BackupPath, cancellationToken), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Контрольная сумма backup не совпадает.");
+            }
+            await owner.ApplyActionAsync(payload.Action, payload.Module, payload.Bytes, ownership, cancellationToken);
+            await owner.VerifyActionAsync(payload.Action, payload.Module, cancellationToken);
+            await owner.SaveOwnershipAsync(ownership, cancellationToken);
+            return new ActionExecutionResult(ActionStatus.Succeeded, payload.Action.Explanation, []);
+        }
+
+        public async Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context,
+            CancellationToken cancellationToken)
+        {
+            var payload = Decode(action);
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var bytes = await PrepareActionAsync(action, loaded, entry, transactionDirectory, ownership, cancellationToken);
-                // Не начинаем мутацию, пока исходное состояние и backup не записаны в журнал.
-                entry.Status = "running";
-                await SaveTransactionAsync(transactionPath, transaction, cancellationToken);
-                await ApplyActionAsync(action, loaded, bytes, ownership, cancellationToken);
-                await VerifyActionAsync(action, loaded, cancellationToken);
-                await SaveOwnershipAsync(ownership, cancellationToken);
-                entry.Status = "succeeded";
-                entry.Message = action.Explanation;
-                applied++;
-                messages.Add($"[ГОТОВО] {action.Provider}: {action.Resource}");
-                await SaveTransactionAsync(transactionPath, transaction, cancellationToken);
+                await owner.VerifyActionAsync(payload.Action, payload.Module, cancellationToken);
+                var ownership = await owner.LoadOwnershipAsync(cancellationToken);
+                var match = Owns(ownership, OwnershipKeyForAction(payload.Action)) != payload.Action.Destructive;
+                return new VerificationResult(match, match ? "Workspace и ownership подтверждены." : "Ownership не подтверждён.");
             }
-            catch (Exception exception) when (IsExpectedFailure(exception) || exception is OperationCanceledException)
+            catch (InvalidOperationException exception)
             {
-                // running означает, что действие могло частично изменить систему.
-                if (entry.Status == "pending")
-                {
-                    entry.Status = "not-started";
-                }
-                entry.Message = exception.Message;
-                failed++;
-                failure = exception;
-                messages.Add($"[ОШИБКА] {action.Provider}: {exception.Message}");
-                await SaveTransactionAsync(transactionPath, transaction, CancellationToken.None);
-                break;
+                return new VerificationResult(false, exception.Message);
             }
         }
 
-        if (failure is not null)
+        public async Task<RollbackExecutionResult> RollbackAsync(RollbackAction action,
+            ProviderExecutionContext context, CancellationToken cancellationToken)
         {
-            var (_, skipped) = await RollbackEntriesAsync(transactionPath, transaction, ownership, messages);
-            rolledBack = skipped == 0;
-            transaction.Status = rolledBack ? "failed-rolled-back" : "partially-rolled-back";
+            var entry = JsonSerializer.Deserialize<WorkspaceTransactionEntry>(
+                await File.ReadAllTextAsync(action.BackupReference, cancellationToken), JsonOptions)
+                ?? throw new InvalidDataException("Workspace checkpoint повреждён.");
+            var ownership = await owner.LoadOwnershipAsync(cancellationToken);
+            // Не затираем стороннее изменение, произошедшее после apply или после прерванного rollback.
+            var current = await owner.ReadCurrentAsync(entry.Provider, entry.Operation, entry.Resource, cancellationToken);
+            var previous = entry.Provider == "files.managed" && entry.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase)
+                ? entry.Existed ? "exists" : null
+                : entry.Provider == "files.managed" ? entry.BackupSha256 : entry.PreviousValue;
+            var desired = entry.DesiredValue == "directory" && entry.Provider == "files.managed"
+                && entry.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase) ? "exists" : entry.DesiredValue;
+            if (!string.Equals(current, previous, StringComparison.Ordinal) && !string.Equals(current, desired, StringComparison.Ordinal))
+                return new RollbackExecutionResult(false, "Ресурс изменён вне транзакции; откат заблокирован.");
+            await owner.RollbackEntryAsync(entry, ownership, cancellationToken);
+            await owner.SaveOwnershipAsync(ownership, cancellationToken);
+            return new RollbackExecutionResult(true, "Workspace ресурс и ownership восстановлены.");
         }
-        else
-        {
-            transaction.Status = "succeeded";
-        }
-
-        transaction.CompletedAt = DateTimeOffset.UtcNow;
-        await SaveTransactionAsync(transactionPath, transaction, CancellationToken.None);
-        var report = new WorkspaceExecutionReport(
-            transactionId,
-            loaded.FullPath,
-            loaded.Manifest.Name,
-            startedAt,
-            transaction.CompletedAt.Value,
-            failure is null,
-            rolledBack,
-            applied,
-            failed,
-            transactionPath,
-            null,
-            null,
-            messages);
-        var written = await WriteExecutionReportsAsync(report, reportDirectory, CancellationToken.None);
-        if (failure is OperationCanceledException)
-        {
-            throw new OperationCanceledException(
-                $"Операция отменена. Состояние восстановления: {transaction.Status}; журнал: {transactionPath}",
-                failure, cancellationToken);
-        }
-        return written;
     }
 
     public async Task<WorkspaceRollbackReport> RollbackAsync(
@@ -229,7 +293,27 @@ public sealed class WorkspaceControlWorkflow
         CancellationToken cancellationToken)
     {
         var fullPath = Path.GetFullPath(transactionPath);
+        var backupRoot = Path.Combine(_homeDirectory, "backups");
+        var relative = Path.GetRelativePath(backupRoot, fullPath);
+        if (Path.IsPathRooted(relative) || relative == ".." ||
+            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException("Checkpoint не принадлежит текущему home; укажите --home.");
+        if (Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(fullPath))) == "transactions")
+        {
+            var engine = CreateEngine();
+            var before = await engine.InspectAsync(fullPath, cancellationToken);
+            if (before.Plan.Any(item => item.ProviderId != WorkspaceExecutor.Id))
+                throw new InvalidDataException("Журнал не является транзакцией Workspace.");
+            var report = await engine.RollbackAsync(fullPath, cancellationToken);
+            var latest = report.Results.GroupBy(item => item.ActionId).Select(group => group.Last()).ToArray();
+            return new WorkspaceRollbackReport(report.TransactionId, report.RolledBack,
+                report.Results.Skip(before.Results.Count).Count(item => item.Status == ActionStatus.RolledBack),
+                latest.Count(item => item.Status is ActionStatus.RollbackFailed or ActionStatus.Succeeded
+                    or ActionStatus.Running or ActionStatus.Failed or ActionStatus.VerificationFailed or ActionStatus.RollbackRunning),
+                report.Results.Skip(before.Results.Count).Select(item => item.Message).Append(report.Message).ToArray());
+        }
 
+        using var transactionLock = TransactionSafety.Acquire(backupRoot);
         // Не держим transaction.json открытым во время последующей атомарной замены.
         // Windows запрещает File.Move(overwrite) для открытого destination file.
         var json = await File.ReadAllTextAsync(fullPath, cancellationToken);
@@ -242,9 +326,15 @@ public sealed class WorkspaceControlWorkflow
                 || entry.Provider is not ("git.config" or "powershell.modules" or "files.managed")
                 || entry.Status is not ("pending" or "not-started" or "running" or "succeeded" or "failed" or "rolled-back" or "rollback-failed")))
             throw new InvalidDataException("Некорректный журнал Workspace.");
+        if (transaction.Status is "rolled-back" or "failed-rolled-back")
+            return new WorkspaceRollbackReport(transaction.TransactionId, true, 0, 0, []);
+        await TransactionSafety.EnsureAllowedAsync(backupRoot, fullPath,
+            transaction.StartedAt, cancellationToken);
         var ownership = await LoadOwnershipAsync(cancellationToken);
         var messages = new List<string>();
         cancellationToken.ThrowIfCancellationRequested();
+        transaction.Status = "running";
+        await SaveTransactionAsync(fullPath, transaction, CancellationToken.None);
         var (restored, skipped) = await RollbackEntriesAsync(fullPath, transaction, ownership, messages);
         transaction.Status = skipped == 0 ? "rolled-back" : "partially-rolled-back";
         transaction.CompletedAt = DateTimeOffset.UtcNow;
@@ -260,13 +350,15 @@ public sealed class WorkspaceControlWorkflow
     public async Task<WorkspaceStatusReport> GetStatusAsync(CancellationToken cancellationToken)
     {
         var ownership = await LoadOwnershipAsync(cancellationToken);
-        var transactionRoot = Path.Combine(_homeDirectory, "backups", "workspace");
-        var latest = Directory.Exists(transactionRoot)
+        var backupRoot = Path.Combine(_homeDirectory, "backups");
+        var transactionRoot = Path.Combine(backupRoot, "workspace");
+        var legacy = Directory.Exists(transactionRoot)
             ? Directory.EnumerateFiles(transactionRoot, "transaction.json", SearchOption.AllDirectories)
-                .Select(path => new FileInfo(path))
-                .OrderByDescending(info => info.LastWriteTimeUtc)
-                .FirstOrDefault()?.FullName
-            : null;
+            : Enumerable.Empty<string>();
+        var unified = await CreateEngine().ListTransactionsAsync(backupRoot, cancellationToken);
+        var latest = legacy.Concat(unified.Where(item => item.Plan.Any(action => action.ProviderId == WorkspaceExecutor.Id))
+            .Select(item => Path.Combine(backupRoot, "transactions", item.TransactionId, "transaction.json")))
+            .Select(path => new FileInfo(path)).OrderByDescending(info => info.LastWriteTimeUtc).FirstOrDefault()?.FullName;
         return new WorkspaceStatusReport(
             _ownershipPath,
             ownership.Resources.Count(item => item.StartsWith("git:", StringComparison.OrdinalIgnoreCase)),
@@ -517,77 +609,61 @@ public sealed class WorkspaceControlWorkflow
         }
     }
 
-    private async Task<byte[]?> PrepareActionAsync(
-        WorkspaceAction action,
-        LoadedWorkspaceManifest loaded,
-        WorkspaceTransactionEntry entry,
-        string transactionDirectory,
-        OwnershipLedger ownership,
+    private async Task<string?> ReadCurrentAsync(string provider, string operation, string resource,
+        CancellationToken cancellationToken)
+    {
+        if (provider == "git.config")
+            return await _git.ReadGlobalAsync(resource, cancellationToken);
+        if (provider == "powershell.modules")
+            return await _modules.ReadInstalledVersionAsync(resource, cancellationToken);
+        if (operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
+            return Directory.Exists(resource) ? "exists" : null;
+        return File.Exists(resource) ? await FileSha256Async(resource, cancellationToken) : null;
+    }
+
+    private async Task ValidateActionAsync(WorkspaceAction action, byte[]? bytes, OwnershipLedger ownership,
         CancellationToken cancellationToken)
     {
         if (action.Destructive && !Owns(ownership, OwnershipKeyForAction(action)))
-        {
             throw new InvalidOperationException($"Ownership изменился: {action.Resource}. Постройте новый план.");
-        }
-
-        string? current;
-        byte[]? desiredBytes = null;
-        if (action.Provider == "git.config")
-        {
-            current = await _git.ReadGlobalAsync(action.Resource, cancellationToken);
-            entry.PreviousValue = current;
-        }
-        else if (action.Provider == "powershell.modules")
-        {
-            current = await _modules.ReadInstalledVersionAsync(action.Resource, cancellationToken);
-            entry.PreviousValue = current;
-        }
-        else if (action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
-        {
-            current = Directory.Exists(action.Resource) ? "exists" : null;
-            if (action.Destructive && current is not null && Directory.EnumerateFileSystemEntries(action.Resource).Any())
-            {
-                throw new InvalidOperationException("Каталог больше не пуст.");
-            }
-        }
-        else
-        {
-            current = File.Exists(action.Resource) ? await FileSha256Async(action.Resource, cancellationToken) : null;
-            if (!action.Destructive)
-            {
-                var file = loaded.Manifest.Files.Single(item =>
-                    PathEquals(ResolveManagedPath(item.Path, loaded.Directory), action.Resource));
-                desiredBytes = await ResolveDesiredFileBytesAsync(file, loaded.Directory, cancellationToken);
-                if (!string.Equals(Sha256(desiredBytes), action.Desired, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException("Исходный файл изменился после построения плана.");
-                }
-            }
-            if (current is not null)
-            {
-                var backupPath = Path.Combine(transactionDirectory, "files",
-                    $"{action.Id}-{Path.GetFileName(action.Resource)}");
-                Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
-                File.Copy(action.Resource, backupPath, overwrite: false);
-                if (!string.Equals(await FileSha256Async(backupPath, cancellationToken), current, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException("Файл изменился при создании backup.");
-                }
-                entry.BackupPath = backupPath;
-                entry.BackupSha256 = current;
-            }
-        }
+        var current = await ReadCurrentAsync(action.Provider, action.Operation, action.Resource, cancellationToken);
         if (!string.Equals(current, action.Current, StringComparison.Ordinal))
-        {
             throw new InvalidOperationException($"Ресурс изменился после построения плана: {action.Resource}.");
+        if (action.Provider != "files.managed")
+            return;
+        if (action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
+        {
+            if (action.Destructive && current is not null && Directory.EnumerateFileSystemEntries(action.Resource).Any())
+                throw new InvalidOperationException("Каталог больше не пуст.");
         }
-        entry.Existed = current is not null;
-        return desiredBytes;
+        else if (!action.Destructive && (bytes is null ||
+            !string.Equals(Sha256(bytes), action.Desired, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Контрольная сумма содержимого файла не совпадает.");
+    }
+
+    private async Task PrepareActionAsync(WorkspaceAction action, byte[]? bytes, WorkspaceTransactionEntry entry,
+        string transactionDirectory, OwnershipLedger ownership, CancellationToken cancellationToken)
+    {
+        await ValidateActionAsync(action, bytes, ownership, cancellationToken);
+        entry.Existed = action.Current is not null;
+        if (action.Provider == "git.config" || action.Provider == "powershell.modules")
+            entry.PreviousValue = action.Current;
+        else if (action.Provider == "files.managed" && !action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase)
+            && entry.Existed)
+        {
+            var backupPath = Path.Combine(transactionDirectory, "files", action.Id + ".backup");
+            await TransactionSafety.WriteDurableAsync(backupPath,
+                await File.ReadAllBytesAsync(action.Resource, cancellationToken), cancellationToken);
+            if (!string.Equals(await FileSha256Async(backupPath, cancellationToken), action.Current, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Файл изменился при создании backup.");
+            entry.BackupPath = backupPath;
+            entry.BackupSha256 = action.Current;
+        }
     }
 
     private async Task ApplyActionAsync(
         WorkspaceAction action,
-        LoadedWorkspaceManifest loaded,
+        WorkspacePowerShellModule? module,
         byte[]? desiredBytes,
         OwnershipLedger ownership,
         CancellationToken cancellationToken)
@@ -602,8 +678,8 @@ public sealed class WorkspaceControlWorkflow
         }
         else if (action.Provider == "powershell.modules")
         {
-            var module = loaded.Manifest.PowerShellModules.Single(item =>
-                item.Name.Equals(action.Resource, StringComparison.OrdinalIgnoreCase));
+            if (module is null)
+                throw new InvalidDataException("Отсутствует PowerShell module payload.");
             await _modules.InstallAsync(module.Name, module.MinimumVersion, module.Repository, cancellationToken);
         }
         else if (action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
@@ -619,21 +695,9 @@ public sealed class WorkspaceControlWorkflow
         }
         else
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(action.Resource)!);
-            var temporaryPath = action.Resource + $".winstate-{Guid.NewGuid():N}.tmp";
-            try
-            {
-                await File.WriteAllBytesAsync(temporaryPath,
-                    desiredBytes ?? throw new InvalidDataException("Отсутствует подготовленное содержимое файла."),
-                    cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                File.Move(temporaryPath, action.Resource, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
-            }
+            await TransactionSafety.WriteDurableAsync(action.Resource,
+                desiredBytes ?? throw new InvalidDataException("Отсутствует подготовленное содержимое файла."),
+                cancellationToken);
         }
 
         if (action.Destructive)
@@ -643,7 +707,7 @@ public sealed class WorkspaceControlWorkflow
     }
 
     private async Task VerifyActionAsync(
-        WorkspaceAction action, LoadedWorkspaceManifest loaded, CancellationToken cancellationToken)
+        WorkspaceAction action, WorkspacePowerShellModule? module, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         bool match;
@@ -651,7 +715,7 @@ public sealed class WorkspaceControlWorkflow
             match = string.Equals(await _git.ReadGlobalAsync(action.Resource, cancellationToken), action.Desired, StringComparison.Ordinal);
         else if (action.Provider == "powershell.modules")
             match = VersionSatisfies(await _modules.ReadInstalledVersionAsync(action.Resource, cancellationToken),
-                loaded.Manifest.PowerShellModules.Single(item => item.Name.Equals(action.Resource, StringComparison.OrdinalIgnoreCase)).MinimumVersion);
+                module?.MinimumVersion);
         else if (action.Operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
             match = Directory.Exists(action.Resource) != action.Destructive;
         else
@@ -679,6 +743,8 @@ public sealed class WorkspaceControlWorkflow
             }
             try
             {
+                entry.Status = "running";
+                await SaveTransactionAsync(transactionPath, transaction, CancellationToken.None);
                 await RollbackEntryAsync(entry, ownership, CancellationToken.None);
                 await SaveOwnershipAsync(ownership, CancellationToken.None);
                 entry.Status = "rolled-back";
@@ -734,12 +800,11 @@ public sealed class WorkspaceControlWorkflow
             {
                 if (string.IsNullOrWhiteSpace(entry.BackupPath) || !File.Exists(entry.BackupPath))
                     throw new IOException("Резервная копия файла не найдена.");
+                var backupBytes = await File.ReadAllBytesAsync(entry.BackupPath, cancellationToken);
                 if (entry.BackupSha256 is not null
-                    && !string.Equals(await FileSha256Async(entry.BackupPath, cancellationToken),
-                        entry.BackupSha256, StringComparison.OrdinalIgnoreCase))
+                    && !string.Equals(Sha256(backupBytes), entry.BackupSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Контрольная сумма backup не совпадает.");
-                Directory.CreateDirectory(Path.GetDirectoryName(entry.Resource)!);
-                File.Copy(entry.BackupPath, entry.Resource, overwrite: true);
+                await TransactionSafety.WriteDurableAsync(entry.Resource, backupBytes, cancellationToken);
             }
             else if (!entry.Existed && File.Exists(entry.Resource))
             {
@@ -1185,14 +1250,8 @@ public sealed class WorkspaceControlWorkflow
         object value,
         CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
-        await File.WriteAllTextAsync(
-            temporaryPath,
-            JsonSerializer.Serialize(value, JsonOptions),
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            cancellationToken);
-        File.Move(temporaryPath, path, overwrite: true);
+        await TransactionSafety.WriteDurableAsync(path,
+            JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions), cancellationToken);
     }
 
     private static async Task WriteTextAtomicallyAsync(
@@ -1245,6 +1304,7 @@ public sealed class WorkspaceControlWorkflow
         public bool Existed { get; set; }
         public bool WasOwned { get; set; }
         public string? PreviousValue { get; set; }
+        public string? DesiredValue { get; set; }
         public string? BackupPath { get; set; }
         public string? BackupSha256 { get; set; }
         public string Status { get; set; } = "pending";

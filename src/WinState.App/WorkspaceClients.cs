@@ -249,25 +249,8 @@ internal static class ProcessSupport
         }
     }
 
-    public static async Task WaitForExitAsync(Process process, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            // Не разрешаем rollback, пока отменённый дочерний процесс ещё может менять систему.
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException) when (process.HasExited) { }
-            await process.WaitForExitAsync(CancellationToken.None);
-            throw;
-        }
-    }
+    public static Task WaitForExitAsync(Process process, CancellationToken cancellationToken)
+        => WinState.Domain.Providers.ExternalProcess.WaitForExitAsync(process, cancellationToken);
 
     public static string Compact(string value)
         => string.Join(
