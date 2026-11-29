@@ -55,7 +55,7 @@ internal static class ProfileWorkspaceLoader
             {
                 var name = Required(graph, entry.Name, "workspace.powerShellModules.name");
                 var version = entry.MinimumVersion is null ? null : graph.Expand(entry.MinimumVersion).Trim();
-                if (version is not null && !Version.TryParse(version, out _))
+                if (version is not null && !System.Version.TryParse(version, out _))
                     throw new InvalidDataException("Некорректная minimumVersion модуля PowerShell.");
                 modules[name] = new(name, version, Required(graph, entry.Repository, "workspace.powerShellModules.repository"),
                     State(graph, entry.State));
