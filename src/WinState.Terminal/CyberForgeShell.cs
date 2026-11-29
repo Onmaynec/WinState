@@ -96,7 +96,13 @@ public sealed class CyberForgeShell
                 || AnsiConsole.Confirm("[bold red]AUTHORIZE CRITICAL ACTION GROUP?[/]", false);
             var allowIrreversible = !plan.Plan.ContainsIrreversible
                 || AnsiConsole.Confirm("[bold red]AUTHORIZE IRREVERSIBLE PACKAGE ACTIONS?[/]", false);
-            if (!allowAdmin || !allowCritical || !allowIrreversible)
+            var allowWorkspaceDelete = !plan.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
+                && action.Operation == WinState.Domain.Configuration.ActionType.Remove)
+                || AnsiConsole.Confirm("[bold red]AUTHORIZE OWNED WORKSPACE DELETIONS?[/]", false);
+            var allowWorkspaceModules = !plan.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
+                && action.Resource.ResourceType == "powershell.modules")
+                || AnsiConsole.Confirm("[bold red]AUTHORIZE POWERSHELL MODULE INSTALLATION?[/]", false);
+            if (!allowAdmin || !allowCritical || !allowIrreversible || !allowWorkspaceDelete || !allowWorkspaceModules)
             {
                 AnsiConsole.MarkupLine("[yellow]POLICY GATE DENIED // no system mutation.[/]");
                 WaitForReturn();
@@ -121,6 +127,8 @@ public sealed class CyberForgeShell
                                 AllowAdministrator = allowAdmin,
                                 AllowCritical = allowCritical,
                                 AllowIrreversible = allowIrreversible,
+                                AllowWorkspaceDelete = allowWorkspaceDelete,
+                                AllowWorkspaceModules = allowWorkspaceModules,
                                 AllowReboot = false
                             },
                             allowAdmin,

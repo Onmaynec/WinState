@@ -1,0 +1,4 @@
+workspace:
+  git:
+    - key: winstate.profileEngine
+      value: "{{edition}}"

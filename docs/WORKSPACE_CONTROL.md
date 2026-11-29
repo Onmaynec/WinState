@@ -1,5 +1,7 @@
 # 🧰 Workspace Control
 
+> В v1.2 также поддерживается Workspace внутри YAML v2: [пример и команды](releases/v1.2.0.md). Workspace CLI меняет только Workspace; `profile apply` включает все providers.
+
 Workspace Control в WinState 1.0 управляет пользовательским рабочим окружением как кодом:
 
 - глобальными настройками Git;

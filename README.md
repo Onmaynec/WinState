@@ -18,7 +18,22 @@
 
 ---
 
-## WinState `1.1.0`
+## WinState `1.2.0` — Profile Engine 2.0
+
+Единый YAML-профиль схемы 2: условные модули и overlays, шаблоны, Workspace и проверяемый lock-файл. Профили схемы 1 и отдельные JSON Workspace manifests продолжают работать.
+
+```powershell
+winstate profile inspect samples/profile-engine-v2/workstation.yaml
+winstate profile lock samples/profile-engine-v2/workstation.yaml
+winstate profile verify-lock samples/profile-engine-v2/workstation.yaml
+winstate profile plan samples/profile-engine-v2/workstation.yaml
+# После проверки плана и с изолированным Git config:
+winstate profile apply samples/profile-engine-v2/workstation.yaml --yes
+```
+
+[Формат, приоритеты, ограничения и миграция](docs/releases/v1.2.0.md).
+
+## Transaction Engine 2.0 (`1.1.0`)
 
 Версия 1.1.0 объединяет Workspace, Environment и Unified Apply: durable checkpoints, SHA-256, блокировка и восстановление по transaction ID. Версия 1.0.0 добавила Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
 
@@ -202,8 +217,8 @@ restore → build → tests → CLI/version → profile samples → Forge demo
 После успешного CI ветки main release workflow публикует новый тег версии и GitHub Release (Latest). Повторная сборка уже опубликованной версии не изменяет релиз. Ручной запуск также поддерживает существующий тег.
 
 ```text
-WinState-1.1.0-win-x64.zip
-WinState-1.1.0-win-arm64.zip
+WinState-1.2.0-win-x64.zip
+WinState-1.2.0-win-arm64.zip
 индивидуальные .sha256
 SHA256SUMS
 ```

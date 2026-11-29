@@ -42,9 +42,9 @@ namespace WinState.Core.Profiles
         {
             ArgumentNullException.ThrowIfNull(profile);
             var issues = new List<ProfileValidationIssue>();
-            if (profile.SchemaVersion != 1)
+            if (profile.SchemaVersion is not (1 or 2))
             {
-                issues.Add(new("profile.schema.unsupported", "Поддерживается только schemaVersion: 1.", "schemaVersion"));
+                issues.Add(new("profile.schema.unsupported", "Поддерживаются schemaVersion: 1 и 2.", "schemaVersion"));
             }
 
             if (string.IsNullOrWhiteSpace(profile.Metadata.Name))

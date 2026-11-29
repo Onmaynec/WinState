@@ -2,6 +2,15 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [1.2.0] — 2026-11-29
+
+- Схема 2: единый граф YAML для Environment, WinGet, Features, System Control и Workspace.
+- Условные модули и overlays по OS, архитектуре и публичным переменным; рекурсивные шаблоны и обнаружение циклов.
+- YAML Workspace: inline content, source и UTF-8 шаблоны; snapshot входных файлов до планирования.
+- Команды `profile inspect/lock/verify-lock/secrets/plan/apply`, автоматическая проверка соседнего lock-файла.
+- Ссылки на секреты через env: только проверка наличия, без материализации значений в ресурсы или журнал.
+- Старые YAML v1 и JSON Workspace сохраняются; отдельные policy gates для удаления и установки модулей.
+
 ## [1.1.0] — 2026-11-29
 
 - Движок транзакций 2.0: общая схема 2 для Workspace, Environment и Unified Apply.

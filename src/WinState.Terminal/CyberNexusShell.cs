@@ -274,7 +274,13 @@ public sealed class CyberNexusShell
             || AnsiConsole.Confirm("[bold red]AUTHORIZE CRITICAL RISK GROUP?[/]", false);
         var allowIrreversible = !report.Plan.ContainsIrreversible
             || AnsiConsole.Confirm("[bold red]AUTHORIZE ACTIONS WITHOUT ROLLBACK?[/]", false);
-        if (!allowAdministrator || !allowCritical || !allowIrreversible)
+        var allowWorkspaceDelete = !report.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
+            && action.Operation == WinState.Domain.Configuration.ActionType.Remove)
+            || AnsiConsole.Confirm("[bold red]AUTHORIZE OWNED WORKSPACE DELETIONS?[/]", false);
+        var allowWorkspaceModules = !report.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
+            && action.Resource.ResourceType == "powershell.modules")
+            || AnsiConsole.Confirm("[bold red]AUTHORIZE POWERSHELL MODULE INSTALLATION?[/]", false);
+        if (!allowAdministrator || !allowCritical || !allowIrreversible || !allowWorkspaceDelete || !allowWorkspaceModules)
         {
             AnsiConsole.MarkupLine("[yellow]AUTHORIZATION DENIED // graph not executed.[/]");
             WaitForReturn();
@@ -298,6 +304,8 @@ public sealed class CyberNexusShell
                             AllowAdministrator = allowAdministrator,
                             AllowCritical = allowCritical,
                             AllowIrreversible = allowIrreversible,
+                            AllowWorkspaceDelete = allowWorkspaceDelete,
+                            AllowWorkspaceModules = allowWorkspaceModules,
                             AllowReboot = false
                         },
                         allowAdministrator,

@@ -2,6 +2,7 @@ using System.Text.Json;
 using WinState.Apply;
 using WinState.Core.Profiles;
 using WinState.Domain.Planning;
+using WinState.Domain.Configuration;
 using WinState.Domain.Providers;
 using WinState.Infrastructure.Configuration;
 using WinState.Providers.EnvironmentVariables;
@@ -151,6 +152,7 @@ public sealed class UnifiedApplyWorkflow
     private readonly WindowsFeatureProvider _featureProvider;
     private readonly WindowsSystemProvider _systemProvider;
     private readonly ApplyEngine _engine;
+    private readonly WorkspaceControlWorkflow _workspace;
     private readonly TransactionHistoryStore _history;
 
     public UnifiedApplyWorkflow(
@@ -163,7 +165,7 @@ public sealed class UnifiedApplyWorkflow
         WindowsFeatureProvider featureProvider,
         WindowsSystemProvider systemProvider,
         ApplyEngine engine,
-        TransactionHistoryStore history)
+        TransactionHistoryStore history, WorkspaceControlWorkflow workspace)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _profileEngine = profileEngine ?? throw new ArgumentNullException(nameof(profileEngine));
@@ -175,6 +177,7 @@ public sealed class UnifiedApplyWorkflow
         _systemProvider = systemProvider ?? throw new ArgumentNullException(nameof(systemProvider));
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _history = history ?? throw new ArgumentNullException(nameof(history));
+        _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
     }
 
     public IReadOnlyCollection<string> RegisteredProviders => _engine.RegisteredProviders;
@@ -200,11 +203,7 @@ public sealed class UnifiedApplyWorkflow
                 true);
         }
 
-        var systemProfile = await _systemProfileLoader.LoadAsync(
-            profilePath,
-            variables,
-            environment,
-            cancellationToken);
+        var systemProfile = _systemProfileLoader.Load(loaded);
         var actions = new List<PlannedAction>();
         var diagnostics = new List<ProviderDiagnostic>();
         var supported = true;
@@ -271,6 +270,18 @@ public sealed class UnifiedApplyWorkflow
                 cancellationToken);
         }
 
+        if (loaded.Workspace is { HasResources: true })
+        {
+            var workspace = await _workspace.PlanProfileAsync(loaded, cancellationToken);
+            var blocked = workspace.Report.Actions.Where(action => action.Blocked).ToArray();
+            supported &= workspace.Report.IsSupported && workspace.Report.IsValid && blocked.Length == 0;
+            diagnostics.AddRange(workspace.Report.Diagnostics.Select(message =>
+                new ProviderDiagnostic("workspace.diagnostic", message, false)));
+            diagnostics.AddRange(blocked.Select(action =>
+                new ProviderDiagnostic("workspace.blocked", action.Explanation, false)));
+            actions.AddRange(workspace.Actions);
+        }
+
         return new UnifiedApplyPlanReport(
             loaded,
             validation,
@@ -298,6 +309,13 @@ public sealed class UnifiedApplyWorkflow
             throw new PlatformNotSupportedException(
                 "Один или несколько providers текущего профиля недоступны.");
         }
+
+        if (!options.AllowWorkspaceDelete && plan.Plan.OrderedActions.Any(action =>
+            action.ProviderId == "workspace" && action.Operation == ActionType.Remove))
+            throw new InvalidOperationException("Workspace удаления требуют --allow-delete.");
+        if (!options.AllowWorkspaceModules && plan.Plan.OrderedActions.Any(action =>
+            action.ProviderId == "workspace" && action.Resource.ResourceType == "powershell.modules"))
+            throw new InvalidOperationException("Workspace установка модулей требует --allow-modules.");
 
         var report = await _engine.ExecuteAsync(
             new ApplyEngineRequest(

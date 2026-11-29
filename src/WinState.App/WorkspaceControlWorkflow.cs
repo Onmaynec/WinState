@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WinState.Apply;
+using WinState.Core.Profiles;
 using WinState.Domain.Configuration;
 using WinState.Domain.Planning;
 using WinState.Domain.Providers;
@@ -47,9 +48,9 @@ public sealed class WorkspaceControlWorkflow
 
     public async Task<WorkspaceValidationReport> ValidateAsync(
         string manifestPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProfileLoadOptions? profileOptions = null)
     {
-        var loaded = await LoadManifestAsync(manifestPath, cancellationToken);
+        var loaded = await LoadManifestAsync(manifestPath, cancellationToken, profileOptions);
         var issues = ValidateManifest(loaded.Manifest, loaded.FullPath);
         return new WorkspaceValidationReport(
             loaded.FullPath,
@@ -61,14 +62,14 @@ public sealed class WorkspaceControlWorkflow
     public async Task<WorkspacePlanReport> PlanAsync(
         string manifestPath,
         string? reportDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProfileLoadOptions? profileOptions = null)
     {
-        var loaded = await LoadManifestAsync(manifestPath, cancellationToken);
+        var loaded = await LoadManifestAsync(manifestPath, cancellationToken, profileOptions);
         return await PlanLoadedAsync(loaded, reportDirectory, cancellationToken);
     }
 
     private async Task<WorkspacePlanReport> PlanLoadedAsync(
-        LoadedWorkspaceManifest loaded, string? reportDirectory, CancellationToken cancellationToken)
+        LoadedWorkspaceManifest loaded, string? reportDirectory, CancellationToken cancellationToken, bool writeReports = true)
     {
         var issues = ValidateManifest(loaded.Manifest, loaded.FullPath);
         var diagnostics = new List<string>(issues);
@@ -109,7 +110,7 @@ public sealed class WorkspaceControlWorkflow
             diagnostics,
             null,
             null);
-        return await WritePlanReportsAsync(plan, reportDirectory, cancellationToken);
+        return writeReports ? await WritePlanReportsAsync(plan, reportDirectory, cancellationToken) : plan;
     }
 
     public async Task<WorkspaceExecutionReport> ApplyAsync(
@@ -117,11 +118,40 @@ public sealed class WorkspaceControlWorkflow
         bool allowPowerShellModules,
         bool allowDelete,
         string? reportDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProfileLoadOptions? profileOptions = null)
     {
-        var loaded = await LoadManifestAsync(manifestPath, cancellationToken);
+        var loaded = await LoadManifestAsync(manifestPath, cancellationToken, profileOptions);
         var plan = await PlanLoadedAsync(loaded, reportDirectory, cancellationToken);
         EnsurePlanAllowed(plan, allowPowerShellModules, allowDelete);
+        var actions = await BuildActionsAsync(loaded, plan, cancellationToken);
+
+        var execution = await CreateEngine().ExecuteAsync(new ApplyEngineRequest(
+            plan.Name, loaded.Directory, Path.Combine(_homeDirectory, "backups"), actions,
+            new ApplyEngineOptions { AllowIrreversible = allowPowerShellModules }), cancellationToken);
+        var report = new WorkspaceExecutionReport(execution.TransactionId, loaded.FullPath, plan.Name,
+            execution.StartedAt, execution.CompletedAt, execution.Succeeded, execution.RolledBack,
+            execution.Results.Count(item => item.Status == ActionStatus.Succeeded),
+            execution.Succeeded ? 0 : Math.Max(1, execution.Results
+                .Where(item => item.Status is ActionStatus.Failed or ActionStatus.VerificationFailed or ActionStatus.RollbackFailed)
+                .Select(item => item.ActionId).Distinct().Count()),
+            execution.ManifestPath, null, null,
+            execution.Results.Select(item => $"[{item.Status}] {item.ActionId}: {item.Message}")
+                .Append(execution.Message).ToArray());
+        return await WriteExecutionReportsAsync(report, reportDirectory, CancellationToken.None);
+    }
+
+    internal async Task<(WorkspacePlanReport Report, IReadOnlyList<PlannedAction> Actions)> PlanProfileAsync(
+        LoadedProfile profile, CancellationToken cancellationToken)
+    {
+        var loaded = FromProfile(profile);
+        var plan = await PlanLoadedAsync(loaded, null, cancellationToken, writeReports: false);
+        return (plan, plan.IsValid && plan.IsSupported && !plan.Actions.Any(action => action.Blocked)
+            ? await BuildActionsAsync(loaded, plan, cancellationToken) : Array.Empty<PlannedAction>());
+    }
+
+    private static async Task<IReadOnlyList<PlannedAction>> BuildActionsAsync(
+        LoadedWorkspaceManifest loaded, WorkspacePlanReport plan, CancellationToken cancellationToken)
+    {
         var actions = new List<PlannedAction>();
         foreach (var action in plan.Actions)
         {
@@ -163,19 +193,7 @@ public sealed class WorkspaceControlWorkflow
             });
         }
 
-        var execution = await CreateEngine().ExecuteAsync(new ApplyEngineRequest(
-            plan.Name, loaded.Directory, Path.Combine(_homeDirectory, "backups"), actions,
-            new ApplyEngineOptions { AllowIrreversible = allowPowerShellModules }), cancellationToken);
-        var report = new WorkspaceExecutionReport(execution.TransactionId, loaded.FullPath, plan.Name,
-            execution.StartedAt, execution.CompletedAt, execution.Succeeded, execution.RolledBack,
-            execution.Results.Count(item => item.Status == ActionStatus.Succeeded),
-            execution.Succeeded ? 0 : Math.Max(1, execution.Results
-                .Where(item => item.Status is ActionStatus.Failed or ActionStatus.VerificationFailed or ActionStatus.RollbackFailed)
-                .Select(item => item.ActionId).Distinct().Count()),
-            execution.ManifestPath, null, null,
-            execution.Results.Select(item => $"[{item.Status}] {item.ActionId}: {item.Message}")
-                .Append(execution.Message).ToArray());
-        return await WriteExecutionReportsAsync(report, reportDirectory, CancellationToken.None);
+        return actions;
     }
 
     internal IApplyProviderExecutor CreateExecutor() => new WorkspaceExecutor(this);
@@ -832,7 +850,7 @@ public sealed class WorkspaceControlWorkflow
 
     private async Task<LoadedWorkspaceManifest> LoadManifestAsync(
         string manifestPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ProfileLoadOptions? profileOptions)
     {
         if (string.IsNullOrWhiteSpace(manifestPath))
         {
@@ -840,6 +858,14 @@ public sealed class WorkspaceControlWorkflow
         }
 
         var fullPath = Path.GetFullPath(manifestPath);
+        if (Path.GetExtension(fullPath).ToLowerInvariant() is ".yaml" or ".yml")
+        {
+            var profile = await new ProfileEngine().LoadAsync(fullPath, profileOptions ?? new ProfileLoadOptions(), cancellationToken);
+            var validation = new ProfileValidator().Validate(profile.Profile);
+            if (!validation.IsValid)
+                throw new InvalidDataException(string.Join("; ", validation.Issues.Select(issue => issue.Message)));
+            return FromProfile(profile);
+        }
         var json = await File.ReadAllTextAsync(fullPath, cancellationToken);
         var manifest = JsonSerializer.Deserialize<WorkspaceManifest>(json, JsonOptions)
             ?? throw new InvalidDataException("Workspace manifest пуст или повреждён.");
@@ -847,6 +873,26 @@ public sealed class WorkspaceControlWorkflow
             fullPath,
             Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory,
             manifest);
+    }
+
+    private static LoadedWorkspaceManifest FromProfile(LoadedProfile profile)
+    {
+        if (profile.Profile.SchemaVersion != 2 || profile.Workspace is not { } workspace)
+            throw new InvalidDataException("YAML Workspace требует schemaVersion: 2.");
+        var path = profile.SourceGraph!.RootPath;
+        return new LoadedWorkspaceManifest(path, Path.GetDirectoryName(path)!, new WorkspaceManifest
+        {
+            Name = profile.Profile.Metadata.Name,
+            Git = workspace.Git.Select(item => new WorkspaceGitEntry
+                { Key = item.Key, Value = item.Value, State = item.State }).ToList(),
+            PowerShellModules = workspace.PowerShellModules.Select(item => new WorkspacePowerShellModule
+                { Name = item.Name, State = item.State, MinimumVersion = item.MinimumVersion, Repository = item.Repository }).ToList(),
+            Directories = workspace.Directories.Select(item => new WorkspaceDirectoryEntry
+                { Path = item.Path, State = item.State }).ToList(),
+            Files = workspace.Files.Select(item => new WorkspaceFileEntry
+                { Path = item.Path, State = item.State, Content = item.Content, Source = item.Source,
+                    Encoding = item.Encoding, SnapshotBytes = item.SnapshotBytes }).ToList()
+        });
     }
 
     private static List<string> ValidateManifest(WorkspaceManifest manifest, string manifestPath)
@@ -1097,6 +1143,8 @@ public sealed class WorkspaceControlWorkflow
         string baseDirectory,
         CancellationToken cancellationToken)
     {
+        if (file.SnapshotBytes is not null)
+            return file.SnapshotBytes;
         if (file.Content is not null)
         {
             return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(file.Content);
