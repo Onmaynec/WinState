@@ -46,6 +46,8 @@ public sealed record ApplyEngineOptions
     public bool AllowCritical { get; init; }
     public bool AllowIrreversible { get; init; }
     public bool AllowReboot { get; init; }
+    public bool AllowWorkspaceDelete { get; init; }
+    public bool AllowWorkspaceModules { get; init; }
 }
 
 public sealed record ApplyEngineRequest(

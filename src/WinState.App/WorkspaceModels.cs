@@ -38,6 +38,7 @@ public sealed record WorkspaceFileEntry
     public string? Content { get; init; }
     public string? Source { get; init; }
     public string Encoding { get; init; } = "utf-8";
+    internal byte[]? SnapshotBytes { get; init; }
 }
 
 public sealed record WorkspaceValidationReport(

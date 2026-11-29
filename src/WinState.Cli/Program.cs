@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using WinState.App;
 using WinState.Apply;
+using WinState.Core.Profiles;
 using WinState.App.Diagnostics;
 using WinState.Terminal;
 
@@ -71,6 +72,7 @@ internal static class WinStateCli
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
+                "profile" => await ProfileAsync(application, invocation, cancellationToken),
                 "workspace" => await WorkspaceAsync(application, invocation, cancellationToken),
                 "transaction" => await TransactionAsync(application, invocation, cancellationToken),
                 "update" => await UpdateAsync(application, invocation, cancellationToken),
@@ -272,6 +274,79 @@ internal static class WinStateCli
         return 0;
     }
 
+    private static async Task<int> ProfileAsync(WinStateApplication application, CliInvocation invocation,
+        CancellationToken cancellationToken)
+    {
+        var args = invocation.Arguments;
+        if (args.Count < 3 || args[1] is not ("inspect" or "lock" or "verify-lock" or "secrets" or "plan" or "apply"))
+        {
+            Console.Error.WriteLine("Использование: winstate profile <inspect|lock|verify-lock|secrets|plan|apply> <profile.yaml>");
+            return 2;
+        }
+        var command = args[1];
+        var path = args[2];
+        if (command == "plan")
+        {
+            var report = await application.PlanUnifiedApplyAsync(path, invocation.Variables, cancellationToken);
+            foreach (var issue in report.Validation.Issues)
+                Console.Error.WriteLine($"[ОШИБКА] {issue.Path}: {issue.Message}");
+            foreach (var diagnostic in report.Diagnostics)
+                Console.WriteLine($"[{diagnostic.Code}] {diagnostic.Message}");
+            Console.WriteLine($"Действий: {report.Plan.OrderedActions.Count}");
+            foreach (var action in report.Plan.OrderedActions)
+                Console.WriteLine($"{action.ProviderId}: {action.Operation} {action.Resource.Identity} [{action.Risk}]");
+            return !report.Validation.IsValid ? 3 : report.IsSupported ? 0 : 6;
+        }
+        if (command == "apply")
+        {
+            if (!invocation.AssumeYes)
+            {
+                Console.Error.WriteLine("[ЗАЩИТА] profile apply требует --yes после просмотра profile plan.");
+                return 2;
+            }
+            var options = new ApplyEngineOptions
+            {
+                AllowAdministrator = invocation.AllowMachine,
+                AllowCritical = HasFlag(args, "--allow-critical"),
+                AllowIrreversible = HasFlag(args, "--allow-irreversible"),
+                AllowWorkspaceDelete = HasFlag(args, "--allow-delete"),
+                AllowWorkspaceModules = HasFlag(args, "--allow-modules")
+            };
+            var result = await application.ApplyUnifiedAsync(path, invocation.Variables, options,
+                ApplyEngine.IsAdministrator(), cancellationToken);
+            Console.WriteLine($"Транзакция: {result.TransactionId}; {result.Status}");
+            Console.WriteLine($"Manifest: {result.ManifestPath}");
+            Console.WriteLine(result.Message);
+            return result.Succeeded ? 0 : 7;
+        }
+        var loaded = await application.LoadProfileForToolsAsync(path, invocation.Variables,
+            ignoreLock: command is "lock" or "secrets", requireLock: command == "verify-lock",
+            allowMissingSecrets: true, cancellationToken);
+        var graph = loaded.SourceGraph!;
+        switch (command)
+        {
+            case "lock":
+                Console.WriteLine($"Lock: {await ProfileLockFile.WriteAsync(loaded, cancellationToken)}");
+                return 0;
+            case "verify-lock":
+                Console.WriteLine("[ГОТОВО] Lock соответствует входам профиля.");
+                return 0;
+            case "secrets":
+                foreach (var secret in graph.Secrets)
+                    Console.WriteLine($"{secret.Name}: {(secret.Available ? "available" : "missing")}");
+                return graph.Secrets.All(secret => secret.Available) ? 0 : 3;
+            default:
+                Console.WriteLine($"Профиль: {loaded.Profile.Metadata.Name}; schemaVersion: {graph.SchemaVersion}");
+                Console.WriteLine($"Цель: {graph.Target.Os} / {graph.Target.Architecture}");
+                foreach (var input in graph.Inputs)
+                    Console.WriteLine($"{input.Kind}: {input.Path} {input.Sha256}");
+                foreach (var layer in graph.Layers)
+                    Console.WriteLine($"Layer: {layer.Origin}");
+                Console.WriteLine($"Публичных переменных: {graph.Variables.Count}; secret refs: {graph.Secrets.Count}");
+                return 0;
+        }
+    }
+
     private static async Task<int> WorkspaceAsync(
         WinStateApplication application,
         CliInvocation invocation,
@@ -329,14 +404,14 @@ internal static class WinStateCli
 
         if (arguments.Count < 3)
         {
-            Console.Error.WriteLine($"Использование: winstate workspace {subcommand} <manifest.json>");
+            Console.Error.WriteLine($"Использование: winstate workspace {subcommand} <manifest.json|profile.yaml>");
             return 2;
         }
 
         var manifestPath = arguments[2];
         if (subcommand == "validate")
         {
-            var validation = await application.ValidateWorkspaceAsync(manifestPath, cancellationToken);
+            var validation = await application.ValidateWorkspaceAsync(manifestPath, cancellationToken, invocation.Variables);
             Console.WriteLine($"Workspace: {validation.Name}");
             Console.WriteLine($"Manifest:  {validation.ManifestPath}");
             foreach (var issue in validation.Issues)
@@ -356,7 +431,7 @@ internal static class WinStateCli
             var plan = await application.PlanWorkspaceAsync(
                 manifestPath,
                 reportDirectory,
-                cancellationToken);
+                cancellationToken, invocation.Variables);
             PrintWorkspacePlan(plan);
             if (!plan.IsValid)
             {
@@ -382,7 +457,7 @@ internal static class WinStateCli
             HasFlag(arguments, "--allow-modules"),
             HasFlag(arguments, "--allow-delete"),
             reportDirectory,
-            cancellationToken);
+            cancellationToken, invocation.Variables);
         Console.WriteLine("ПРИМЕНЕНИЕ WORKSPACE CONTROL");
         Console.WriteLine(new string('─', 88));
         Console.WriteLine($"Транзакция: {execution.TransactionId}");
@@ -790,7 +865,7 @@ internal static class WinStateCli
     private static void PrintHelp()
     {
         Console.WriteLine("""
-        WINSTATE 1.1
+        WINSTATE 1.2
         Управление конфигурацией Windows и рабочего окружения как кодом.
 
         Основные команды:
@@ -804,9 +879,19 @@ internal static class WinStateCli
           winstate capture <снимок.yaml> [название] Создать безопасный снимок системы
           winstate drift <профиль> [отчёт.json]     Найти отклонения без изменений системы
 
+        Profile Engine 2.0:
+          winstate profile inspect <profile>        Выбранные inputs и layers
+          winstate profile lock <profile>           Создать / явно обновить lock
+          winstate profile verify-lock <profile>    Проверить lock
+          winstate profile secrets <profile>        Проверить наличие внешних secret refs
+          winstate profile plan <profile>           План всех providers
+          winstate profile apply <profile> --yes    Единая транзакция
+                    [--allow-delete] [--allow-modules] [--allow-machine]
+                    [--allow-critical] [--allow-irreversible]
+
         Workspace Control:
           winstate workspace status                 Показать ownership и последнюю транзакцию
-          winstate workspace validate <manifest>    Проверить JSON manifest
+          winstate workspace validate <manifest>    Проверить JSON manifest или YAML v2
           winstate workspace plan <manifest>        Построить план и JSON/Markdown-отчёт
                     [--report <каталог>]
           winstate workspace apply <manifest>       Применить после просмотра плана

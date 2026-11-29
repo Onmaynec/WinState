@@ -108,8 +108,7 @@ public sealed class WinStateApplication : IAsyncDisposable
             path,
             new ProfileLoadOptions(variables, ReadEnvironment()),
             cancellationToken);
-        _ = await _services.GetRequiredService<WindowsSystemProfileLoader>()
-            .LoadAsync(path, variables, ReadEnvironment(), cancellationToken);
+        _ = _services.GetRequiredService<WindowsSystemProfileLoader>().Load(loaded);
         return (loaded, validator.Validate(loaded.Profile));
     }
 
@@ -117,6 +116,20 @@ public sealed class WinStateApplication : IAsyncDisposable
         string path,
         CancellationToken cancellationToken)
         => ValidateProfileAsync(path, null, cancellationToken);
+
+    public async Task<LoadedProfile> LoadProfileForToolsAsync(string path,
+        IReadOnlyDictionary<string, string>? variables, bool ignoreLock, bool requireLock,
+        bool allowMissingSecrets, CancellationToken cancellationToken)
+    {
+        var loaded = await _services.GetRequiredService<ProfileEngine>().LoadAsync(path,
+            new ProfileLoadOptions(variables, ReadEnvironment(), ignoreLock, requireLock, allowMissingSecrets),
+            cancellationToken);
+        var validation = _services.GetRequiredService<ProfileValidator>().Validate(loaded.Profile);
+        if (!validation.IsValid)
+            throw new InvalidDataException(string.Join("; ", validation.Issues.Select(issue => issue.Message)));
+        _ = _services.GetRequiredService<WindowsSystemProfileLoader>().Load(loaded);
+        return loaded;
+    }
 
     public Task<CaptureReport> CaptureAsync(
         string outputPath,
@@ -140,30 +153,30 @@ public sealed class WinStateApplication : IAsyncDisposable
 
     public Task<WorkspaceValidationReport> ValidateWorkspaceAsync(
         string manifestPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyDictionary<string, string>? variables = null)
         => _services.GetRequiredService<WorkspaceControlWorkflow>()
-            .ValidateAsync(manifestPath, cancellationToken);
+            .ValidateAsync(manifestPath, cancellationToken, new ProfileLoadOptions(variables, ReadEnvironment()));
 
     public Task<WorkspacePlanReport> PlanWorkspaceAsync(
         string manifestPath,
         string? reportDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyDictionary<string, string>? variables = null)
         => _services.GetRequiredService<WorkspaceControlWorkflow>()
-            .PlanAsync(manifestPath, reportDirectory, cancellationToken);
+            .PlanAsync(manifestPath, reportDirectory, cancellationToken, new ProfileLoadOptions(variables, ReadEnvironment()));
 
     public Task<WorkspaceExecutionReport> ApplyWorkspaceAsync(
         string manifestPath,
         bool allowPowerShellModules,
         bool allowDelete,
         string? reportDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyDictionary<string, string>? variables = null)
         => _services.GetRequiredService<WorkspaceControlWorkflow>()
             .ApplyAsync(
                 manifestPath,
                 allowPowerShellModules,
                 allowDelete,
                 reportDirectory,
-                cancellationToken);
+                cancellationToken, new ProfileLoadOptions(variables, ReadEnvironment()));
 
     public Task<WorkspaceRollbackReport> RollbackWorkspaceAsync(
         string transactionPath,

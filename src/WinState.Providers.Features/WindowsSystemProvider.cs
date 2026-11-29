@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Win32;
+using WinState.Core.Profiles;
 using WinState.Domain.Configuration;
 using WinState.Domain.Planning;
 using WinState.Domain.Providers;
@@ -70,10 +71,6 @@ public sealed record WindowsSystemProfile(
 /// <summary>Загружает system-control секции из основного YAML-профиля, включая includes/extends и variables.</summary>
 public sealed class WindowsSystemProfileLoader
 {
-    private static readonly Regex VariablePattern = new(
-        @"\{\{\s*(?<braced>[A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}|\$\{(?<shell>[A-Za-z_][A-Za-z0-9_.-]*)\}",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     private readonly IDeserializer _deserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .IgnoreUnmatchedProperties()
@@ -85,12 +82,31 @@ public sealed class WindowsSystemProfileLoader
         IReadOnlyDictionary<string, string?> environment,
         CancellationToken cancellationToken)
     {
-        var fullPath = Path.GetFullPath(path);
-        var document = await LoadRecursiveAsync(
-            fullPath,
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-            cancellationToken);
-        var variables = BuildVariables(document.Variables, overrides, environment, fullPath);
+        var loaded = await new ProfileEngine().LoadAsync(path,
+            new ProfileLoadOptions(overrides, environment), cancellationToken);
+        return Load(loaded);
+    }
+
+    public WindowsSystemProfile Load(LoadedProfile loaded)
+    {
+        var graph = loaded.SourceGraph ?? throw new InvalidDataException("Отсутствует граф профиля.");
+        var document = new SystemDocument();
+        foreach (var layer in graph.Layers)
+        {
+            try
+            {
+                var local = _deserializer.Deserialize<SystemDocument>(layer.Yaml) ?? new SystemDocument();
+                document.Registry.AddRange(local.Registry);
+                document.Services.AddRange(local.Services);
+                document.Startup.AddRange(local.Startup);
+                document.Tasks.AddRange(local.Tasks);
+            }
+            catch (YamlException exception)
+            {
+                throw new InvalidDataException($"Некорректная структура System Control в {layer.Origin}.", exception);
+            }
+        }
+        var variables = graph.Variables;
         var profile = new WindowsSystemProfile(
             NormalizeRegistry(document.Registry, variables),
             NormalizeServices(document.Services, variables),
@@ -98,116 +114,6 @@ public sealed class WindowsSystemProfileLoader
             NormalizeTasks(document.Tasks, variables));
         Validate(profile);
         return profile;
-    }
-
-    private async Task<SystemDocument> LoadRecursiveAsync(
-        string path,
-        ISet<string> active,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var fullPath = Path.GetFullPath(path);
-        if (!active.Add(fullPath))
-        {
-            throw new InvalidDataException($"Обнаружен цикл system-control includes/extends: {fullPath}");
-        }
-
-        try
-        {
-            SystemDocument local;
-            try
-            {
-                var yaml = await File.ReadAllTextAsync(fullPath, cancellationToken);
-                local = _deserializer.Deserialize<SystemDocument>(yaml) ?? new SystemDocument();
-            }
-            catch (YamlException exception)
-            {
-                throw new InvalidDataException($"Некорректный YAML в '{fullPath}': {exception.Message}", exception);
-            }
-
-            var merged = new SystemDocument();
-            foreach (var reference in local.Extends.Concat(local.Includes))
-            {
-                if (string.IsNullOrWhiteSpace(reference))
-                {
-                    continue;
-                }
-
-                var expanded = Environment.ExpandEnvironmentVariables(reference.Trim());
-                var referenced = Path.GetFullPath(
-                    Path.IsPathRooted(expanded)
-                        ? expanded
-                        : Path.Combine(Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory, expanded));
-                if (!File.Exists(referenced))
-                {
-                    throw new FileNotFoundException($"Связанный system-control профиль '{reference}' не найден.", referenced);
-                }
-
-                merged = Merge(merged, await LoadRecursiveAsync(referenced, active, cancellationToken));
-            }
-
-            return Merge(merged, local);
-        }
-        finally
-        {
-            _ = active.Remove(fullPath);
-        }
-    }
-
-    private static SystemDocument Merge(SystemDocument baseline, SystemDocument overlay)
-        => new()
-        {
-            Variables = MergeDictionary(baseline.Variables, overlay.Variables),
-            Registry = baseline.Registry.Concat(overlay.Registry).ToList(),
-            Services = baseline.Services.Concat(overlay.Services).ToList(),
-            Startup = baseline.Startup.Concat(overlay.Startup).ToList(),
-            Tasks = baseline.Tasks.Concat(overlay.Tasks).ToList(),
-            Includes = overlay.Includes.ToList(),
-            Extends = overlay.Extends.ToList()
-        };
-
-    private static Dictionary<string, string> MergeDictionary(
-        IReadOnlyDictionary<string, string> baseline,
-        IReadOnlyDictionary<string, string> overlay)
-    {
-        var result = new Dictionary<string, string>(baseline, StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in overlay)
-        {
-            result[pair.Key] = pair.Value;
-        }
-
-        return result;
-    }
-
-    private static IReadOnlyDictionary<string, string> BuildVariables(
-        IReadOnlyDictionary<string, string> defaults,
-        IReadOnlyDictionary<string, string>? overrides,
-        IReadOnlyDictionary<string, string?> environment,
-        string profilePath)
-    {
-        var values = new Dictionary<string, string>(defaults, StringComparer.OrdinalIgnoreCase)
-        {
-            ["profileFile"] = profilePath,
-            ["profileDirectory"] = Path.GetDirectoryName(profilePath) ?? Environment.CurrentDirectory
-        };
-        foreach (var pair in environment)
-        {
-            const string prefix = "WINSTATE_VAR_";
-            if (pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && pair.Value is not null)
-            {
-                values[pair.Key[prefix.Length..]] = pair.Value;
-            }
-        }
-
-        if (overrides is not null)
-        {
-            foreach (var pair in overrides)
-            {
-                values[pair.Key] = pair.Value;
-            }
-        }
-
-        return values;
     }
 
     private static IReadOnlyCollection<RegistryValueProfile> NormalizeRegistry(
@@ -225,8 +131,8 @@ public sealed class WindowsSystemProfileLoader
                 Hive = hive,
                 Path = path,
                 Name = name,
-                State = Token(item.State, "present"),
-                Type = Token(item.Type, "string"),
+                State = Token(Resolve(item.State, variables), "present"),
+                Type = Token(Resolve(item.Type, variables), "string"),
                 Value = item.Value is null ? null : Resolve(item.Value, variables),
                 DependsOn = ResolveList(item.DependsOn, variables)
             };
@@ -246,8 +152,8 @@ public sealed class WindowsSystemProfileLoader
             result[name] = new WindowsServiceProfile
             {
                 Name = name,
-                State = Token(item.State, "running"),
-                StartMode = Token(item.StartMode, "unchanged"),
+                State = Token(Resolve(item.State, variables), "running"),
+                StartMode = Token(Resolve(item.StartMode, variables), "unchanged"),
                 DependsOn = ResolveList(item.DependsOn, variables)
             };
         }
@@ -263,12 +169,12 @@ public sealed class WindowsSystemProfileLoader
         foreach (var item in source)
         {
             var name = Resolve(item.Name, variables);
-            var scope = Token(item.Scope, "user");
+            var scope = Token(Resolve(item.Scope, variables), "user");
             result[$"{scope}|{name}"] = new StartupEntryProfile
             {
                 Name = name,
                 Scope = scope,
-                State = Token(item.State, "present"),
+                State = Token(Resolve(item.State, variables), "present"),
                 Command = item.Command is null ? null : Resolve(item.Command, variables),
                 DependsOn = ResolveList(item.DependsOn, variables)
             };
@@ -288,10 +194,10 @@ public sealed class WindowsSystemProfileLoader
             result[name] = new ScheduledTaskProfile
             {
                 Name = name,
-                State = Token(item.State, "present"),
-                Schedule = Token(item.Schedule, "logon"),
+                State = Token(Resolve(item.State, variables), "present"),
+                Schedule = Token(Resolve(item.Schedule, variables), "logon"),
                 Time = item.Time is null ? null : Resolve(item.Time, variables),
-                RunLevel = Token(item.RunLevel, "limited"),
+                RunLevel = Token(Resolve(item.RunLevel, variables), "limited"),
                 Command = item.Command is null ? null : Resolve(item.Command, variables),
                 Arguments = item.Arguments is null ? null : Resolve(item.Arguments, variables),
                 DependsOn = ResolveList(item.DependsOn, variables)
@@ -310,15 +216,7 @@ public sealed class WindowsSystemProfileLoader
             .ToArray();
 
     private static string Resolve(string? value, IReadOnlyDictionary<string, string> variables)
-        => VariablePattern.Replace(value ?? string.Empty, match =>
-        {
-            var name = match.Groups["braced"].Success
-                ? match.Groups["braced"].Value
-                : match.Groups["shell"].Value;
-            return variables.TryGetValue(name, out var replacement)
-                ? replacement
-                : throw new InvalidDataException($"Не задана переменная system-control профиля '{name}'.");
-        }).Trim();
+        => ProfileTemplates.Expand(value ?? string.Empty, variables).Trim();
 
     private static string Token(string? value, string fallback)
         => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim().ToLowerInvariant();
@@ -416,13 +314,10 @@ public sealed class WindowsSystemProfileLoader
 
     private sealed class SystemDocument
     {
-        public Dictionary<string, string> Variables { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public List<RegistryDocument> Registry { get; set; } = [];
         public List<ServiceDocument> Services { get; set; } = [];
         public List<StartupDocument> Startup { get; set; } = [];
         public List<TaskDocument> Tasks { get; set; } = [];
-        public List<string> Includes { get; set; } = [];
-        public List<string> Extends { get; set; } = [];
     }
 
     private sealed class RegistryDocument

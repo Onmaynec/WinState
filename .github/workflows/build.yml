@@ -112,6 +112,36 @@ jobs:
           if ((Test-Path $env:GIT_CONFIG_GLOBAL) -and (Select-String -LiteralPath $env:GIT_CONFIG_GLOBAL -Pattern 'workspaceProfile' -Quiet)) {
             throw "Rollback не восстановил Git config."
           }
+      - name: Вертикальная проверка Profile Engine 2.0
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-profile-v2"
+          New-Item -ItemType Directory -Path $stateHome -Force | Out-Null
+          Copy-Item -LiteralPath "samples/profile-engine-v2" -Destination $stateHome -Recurse
+          $profile = Join-Path $stateHome "profile-engine-v2/workstation.yaml"
+          $env:GIT_CONFIG_GLOBAL = Join-Path $stateHome "isolated.gitconfig"
+          function Invoke-WinState {
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- @args --home $stateHome
+            if ($LASTEXITCODE -ne 0) { throw "Profile v2 CLI failed: $args ($LASTEXITCODE)" }
+          }
+          Invoke-WinState profile inspect $profile
+          Invoke-WinState profile lock $profile
+          Invoke-WinState profile verify-lock $profile
+          Invoke-WinState workspace validate $profile
+          Invoke-WinState profile plan $profile
+          Invoke-WinState profile apply $profile --yes
+          $managed = Join-Path $stateHome "profile-engine-v2/.sandbox/workspace.txt"
+          if ((Get-Content -LiteralPath $managed -Raw) -notmatch "Hello, WinState developer!") { throw "Template output mismatch." }
+          $plan = Invoke-WinState profile plan $profile
+          if ("$plan" -notmatch "Действий: 0") { throw "Profile not idempotent." }
+          $transaction = Get-ChildItem -LiteralPath (Join-Path $stateHome "backups/transactions") -Filter transaction.json -File -Recurse | Select-Object -First 1
+          $id = (Get-Content -LiteralPath $transaction.FullName -Raw | ConvertFrom-Json).TransactionId
+          Invoke-WinState transaction rollback $id --yes
+          if (Test-Path $managed) { throw "Profile rollback failed." }
+          Add-Content -LiteralPath (Join-Path $stateHome "profile-engine-v2/greeting.txt") -Value "changed"
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- profile verify-lock $profile --home $stateHome
+          if ($LASTEXITCODE -eq 0) { throw "Changed source accepted by lock." }
+          $global:LASTEXITCODE = 0
       - name: Проверка восстановления updater backup
         shell: pwsh
         run: |

@@ -1,0 +1,25 @@
+schemaVersion: 2
+metadata:
+  name: "{{edition}} workspace"
+variables:
+  edition: developer
+  label: "WinState {{edition}}"
+modules:
+  - path: modules/developer.yaml
+    when:
+      variables: { edition: developer }
+overlays:
+  - when:
+      variables: { edition: developer }
+    apply:
+      workspace:
+        files:
+          - path: .sandbox/edition.txt
+            content: "{{label}}"
+workspace:
+  directories:
+    - path: .sandbox
+  files:
+    - path: .sandbox/workspace.txt
+      source: greeting.txt
+      template: true

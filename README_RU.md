@@ -8,7 +8,9 @@
 
 ## Текущая версия
 
-**`1.1.0` — единый Transaction Engine 2.0, восстановление и контрольные точки.**
+**`1.2.0` — Profile Engine 2.0: YAML Workspace, модули, overlays, шаблоны и lock.**
+
+[Что нового и как использовать](docs/releases/v1.2.0.md).
 
 ```text
 Environment + WinGet + DISM + Windows System + Workspace

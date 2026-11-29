@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WinState.Domain\WinState.Domain.csproj" />
+    <ProjectReference Include="..\WinState.Core\WinState.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" />

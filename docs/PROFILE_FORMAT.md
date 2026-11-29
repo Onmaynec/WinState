@@ -1,5 +1,7 @@
 # 📝 Формат профиля WinState
 
+> Схема 2 расширяет формат через `modules`, `overlays`, `workspace`, `secrets`. См. [синтаксис, приоритеты и lock](releases/v1.2.0.md).
+
 Основной формат — человекочитаемый YAML со `schemaVersion: 1`.
 
 ```yaml
