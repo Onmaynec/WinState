@@ -169,6 +169,130 @@ public sealed class ApplyEngineTests
         Assert.Contains("цикл", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CrashAtMutationBoundaryIsRecoverableWithoutReplay(bool afterMutation)
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a") { CrashBeforeApply = !afterMutation, CrashAfterApply = afterMutation };
+        var engine = new ApplyEngine([executor]);
+        var actions = new[] { Action("a", "provider-a", RiskLevel.Low),
+            Action("b", "provider-a", RiskLevel.Low, dependsOn: ["a"]) };
+        await Assert.ThrowsAsync<SimulatedCrash>(() => engine.ExecuteAsync(new ApplyEngineRequest(
+            "profile", directory.Path, directory.Path, actions, new ApplyEngineOptions()), CancellationToken.None));
+
+        var restarted = new ApplyEngine([executor]);
+        var transaction = Assert.Single(await restarted.ListTransactionsAsync(directory.Path, CancellationToken.None));
+        Assert.Equal(TransactionStatus.Running, transaction.Status);
+        Assert.Equal(ActionStatus.Running, transaction.Results.Last().Status);
+        Assert.NotNull(Assert.Single(transaction.Checkpoints).Sha256);
+        var path = System.IO.Path.Combine(directory.Path, "transactions", transaction.TransactionId, "transaction.json");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ResumeAsync(path, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.ExecuteAsync(new ApplyEngineRequest(
+            "new", directory.Path, directory.Path, actions, new ApplyEngineOptions()), CancellationToken.None));
+        executor.CrashBeforeApply = false;
+        executor.CrashAfterApply = false;
+        var recovered = await restarted.RecoverAsync(path, CancellationToken.None);
+        if (afterMutation)
+        {
+            Assert.True(ApplyEngine.CanResume(recovered));
+            Assert.True((await restarted.ResumeAsync(path, CancellationToken.None)).Succeeded);
+            Assert.Equal(2, executor.ApplyCalls); // a was not replayed
+        }
+        else
+        {
+            Assert.False(ApplyEngine.CanResume(recovered));
+            Assert.True((await restarted.RollbackAsync(path, CancellationToken.None)).RolledBack);
+            Assert.False(executor.Contains("a"));
+        }
+    }
+
+    [Fact]
+    public async Task CrashDuringRollbackIsJournaledAndCanBeRetried()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a");
+        var engine = new ApplyEngine([executor]);
+        var request = new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions());
+        var applied = await engine.ExecuteAsync(request, CancellationToken.None);
+        executor.CrashDuringRollback = true;
+        await Assert.ThrowsAsync<SimulatedCrash>(() => engine.RollbackAsync(applied.ManifestPath, CancellationToken.None));
+        var interrupted = await engine.InspectAsync(applied.ManifestPath, CancellationToken.None);
+        Assert.Equal(TransactionStatus.RollingBack, interrupted.Status);
+        Assert.Equal(ActionStatus.RollbackRunning, interrupted.Results.Last().Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.ExecuteAsync(request, CancellationToken.None));
+        executor.CrashDuringRollback = false;
+        Assert.True((await engine.RollbackAsync(applied.ManifestPath, CancellationToken.None)).RolledBack);
+        Assert.False(executor.Contains("a"));
+    }
+
+    [Fact]
+    public async Task TamperedCheckpointBlocksRollback()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a");
+        var engine = new ApplyEngine([executor]);
+        var applied = await engine.ExecuteAsync(new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions()), CancellationToken.None);
+        var manifest = await engine.InspectAsync(applied.ManifestPath, CancellationToken.None);
+        await File.WriteAllTextAsync(Assert.Single(manifest.Checkpoints).BackupReference, "tampered");
+        var rollback = await engine.RollbackAsync(applied.ManifestPath, CancellationToken.None);
+        Assert.Equal(TransactionStatus.RollbackFailed, rollback.Status);
+        Assert.True(executor.Contains("a"));
+        Assert.Equal(0, executor.RollbackCalls);
+    }
+
+    [Fact]
+    public async Task LockAndNewerTransactionPreventConflictingWrites()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a");
+        var engine = new ApplyEngine([executor]);
+        var request = new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions());
+        using (TransactionSafety.Acquire(directory.Path))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => engine.ExecuteAsync(request, CancellationToken.None));
+        }
+        var first = await engine.ExecuteAsync(request, CancellationToken.None);
+        var second = await engine.ExecuteAsync(request with { Actions = [Action("b", "provider-a", RiskLevel.Low)] },
+            CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.RollbackAsync(first.ManifestPath, CancellationToken.None));
+        Assert.True(executor.Contains("a"));
+        Assert.True((await engine.RollbackAsync(second.ManifestPath, CancellationToken.None)).RolledBack);
+        Assert.True((await engine.RollbackAsync(first.ManifestPath, CancellationToken.None)).RolledBack);
+    }
+
+    [Fact]
+    public async Task ManualAcknowledgementRetainsHistoryAndProtectsOlderTransactions()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a");
+        var engine = new ApplyEngine([executor]);
+        var request = new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions());
+        var first = await engine.ExecuteAsync(request, CancellationToken.None);
+        executor.CrashAfterApply = true;
+        await Assert.ThrowsAsync<SimulatedCrash>(() => engine.ExecuteAsync(request with
+            { Actions = [Action("b", "provider-a", RiskLevel.Low)] }, CancellationToken.None));
+        var interrupted = (await engine.ListTransactionsAsync(directory.Path, CancellationToken.None)).First();
+        var path = System.IO.Path.Combine(directory.Path, "transactions", interrupted.TransactionId, "transaction.json");
+        var acknowledged = await engine.AcknowledgeAsync(path, CancellationToken.None);
+        Assert.Equal(TransactionStatus.ManuallyAcknowledged, acknowledged.Status);
+        Assert.Equal(ActionStatus.Running, acknowledged.Results.Last().Status);
+        Assert.True(executor.Contains("b"));
+        Assert.False(ApplyEngine.CanResume(acknowledged));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.RollbackAsync(first.ManifestPath, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.RollbackAsync(path, CancellationToken.None));
+        executor.CrashAfterApply = false;
+        Assert.True((await engine.ExecuteAsync(request with
+            { Actions = [Action("c", "provider-a", RiskLevel.Low)] }, CancellationToken.None)).Succeeded);
+    }
+
+    private sealed class SimulatedCrash : Exception { }
+
     private static PlannedAction Action(
         string id,
         string providerId,
@@ -212,6 +336,10 @@ public sealed class ApplyEngineTests
             _cancelDuringVerification = cancelDuringVerification;
         }
 
+        public int ApplyCalls { get; private set; }
+        public bool CrashBeforeApply { get; set; }
+        public bool CrashAfterApply { get; set; }
+        public bool CrashDuringRollback { get; set; }
         public int RollbackCalls { get; private set; }
         public bool FailRollback { get; set; }
 
@@ -247,7 +375,12 @@ public sealed class ApplyEngineTests
                     Array.Empty<ProviderDiagnostic>()));
             }
 
+            if (CrashBeforeApply)
+                throw new SimulatedCrash();
+            ApplyCalls++;
             _state.Add(action.Id);
+            if (CrashAfterApply)
+                throw new SimulatedCrash();
             return Task.FromResult(new ActionExecutionResult(
                 ActionStatus.Succeeded,
                 "applied",
@@ -276,6 +409,8 @@ public sealed class ApplyEngineTests
             if (FailRollback)
                 return Task.FromResult(new RollbackExecutionResult(false, "simulated rollback failure"));
             _state.Remove(action.ActionId);
+            if (CrashDuringRollback)
+                throw new SimulatedCrash();
             return Task.FromResult(new RollbackExecutionResult(true, "rolled back"));
         }
     }

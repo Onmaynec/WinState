@@ -8,7 +8,7 @@
 
 ## Текущая версия
 
-**`1.0.1` — стабилизация транзакций, Workspace Control и Forge.**
+**`1.1.0` — единый Transaction Engine 2.0, восстановление и контрольные точки.**
 
 ```text
 Environment + WinGet + DISM + Windows System + Workspace

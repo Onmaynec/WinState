@@ -340,6 +340,9 @@ public sealed class CyberNexusShell
             {
                 try
                 {
+                    var recovered = await _application.RecoverTransactionAsync(transaction.TransactionId, cancellationToken);
+                    if (!ApplyEngine.CanResume(recovered))
+                        throw new InvalidOperationException("Незавершённое действие не подтверждено; используйте rollback.");
                     report = await _application.ResumeUnifiedApplyAsync(
                         ManifestPath(transaction.TransactionId),
                         cancellationToken);
@@ -365,8 +368,10 @@ public sealed class CyberNexusShell
         CancellationToken cancellationToken)
     {
         var transaction = SelectTransaction(
-            status.RecentTransactions.Where(item => item.Results.Any(result =>
-                result.Status == ActionStatus.Succeeded)),
+            status.RecentTransactions.Where(item => item.Status is not (TransactionStatus.RolledBack or TransactionStatus.ManuallyAcknowledged)
+                && item.Results.Any(result => result.Status is ActionStatus.Succeeded or ActionStatus.Running
+                    or ActionStatus.RollbackRunning or ActionStatus.RollbackFailed or ActionStatus.Failed
+                    or ActionStatus.VerificationFailed)),
             "SELECT TRANSACTION FOR ROLLBACK");
         if (transaction is null
             || !AnsiConsole.Confirm(
@@ -899,7 +904,8 @@ public sealed class CyberNexusShell
             or UnauthorizedAccessException
             or InvalidDataException
             or InvalidOperationException
-            or PlatformNotSupportedException;
+            or PlatformNotSupportedException
+            or WinState.Domain.Providers.ProcessTerminationException;
 
     private static bool IsUpdateException(Exception exception)
         => exception is HttpRequestException

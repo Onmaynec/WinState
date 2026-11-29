@@ -116,3 +116,7 @@ Breaking change допускается только при повышении ma
 ## Recovery
 
 Перед восстановлением updater backup WinState создаёт safety backup текущей установки. Пользовательские каталоги `.winstate`, `profiles` и `logs` не копируются из старого package поверх актуальных данных и не включаются в замену release payload.
+
+### Transaction Engine 2.0
+
+Профили и ownership ledger остаются схемы 1. Новые Unified, Workspace и Environment журналы имеют схему 2 в backups/transactions. Старые журналы остаются на месте; прежние команды rollback работают с подтверждёнными записями. Legacy Environment журналы без точного WAL требуют ручной проверки, если apply не завершился успешно. Неизвестные схемы запрещают мутации.

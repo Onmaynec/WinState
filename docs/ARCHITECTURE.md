@@ -1,6 +1,6 @@
 # 🏗️ Архитектура WinState
 
-> Текущий статус: **`1.0.1` — Unified Apply Engine, Workspace Control, Capture/Drift и восстановление**.
+> Текущий статус: **`1.1.0` — Transaction Engine 2.0, Workspace Control, Capture/Drift и восстановление**.
 
 ## Общий pipeline
 
@@ -249,3 +249,7 @@ JSON manifest → plan → ownership gates → checkpoint → apply → verifica
 Capture экспортирует поддерживаемые ресурсы, Drift строит план в режиме чтения.
 
 Следующий этап — [Transaction Engine 2.0](../ROADMAP.md): переход к общей транзакционной модели, межпроцессным блокировкам и восстановлению после аварии.
+
+### Transaction Engine 2.0
+
+Workspace и Environment делегируют мутации ApplyEngine. Journal schema 2 фиксирует контрольную точку и Running до apply, RollingBack и RollbackRunning до восстановления; lock handle сериализует writer в пределах одного home. SQLite остаётся индексом истории, а не источником истины для recovery.

@@ -176,7 +176,7 @@ public sealed class ProcessWingetClient : IWingetClient
 
         var outputTask = process.StandardOutput.ReadToEndAsync();
         var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(cancellationToken);
+        await ExternalProcess.WaitForExitAsync(process, cancellationToken);
         var output = await outputTask;
         var error = await errorTask;
         var reboot = process.ExitCode == 3010;
@@ -436,7 +436,10 @@ public sealed class WingetPackageProvider : IStateProvider, IRollbackProvider
             var action = PlanPackage(desired, installed);
             if (action is not null)
             {
-                actions.Add(action);
+                actions.Add(action with
+                {
+                    CurrentProperties = installed?.Properties ?? new Dictionary<string, StateValue>()
+                });
             }
         }
 

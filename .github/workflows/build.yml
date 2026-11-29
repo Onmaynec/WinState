@@ -95,8 +95,17 @@ jobs:
           $plan = Get-Content -LiteralPath $latestPlan.FullName -Raw | ConvertFrom-Json
           if ($plan.changes -ne 0) { throw "Workspace не достиг idempotent состояния: $($plan.changes) изменений." }
 
-          $transaction = Get-ChildItem -LiteralPath (Join-Path $stateHome "backups/workspace") -Filter transaction.json -File -Recurse | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          $transaction = Get-ChildItem -LiteralPath (Join-Path $stateHome "backups/transactions") -Filter transaction.json -File -Recurse | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
           if (-not $transaction) { throw "Workspace transaction manifest не создан." }
+          $id = (Get-Content -LiteralPath $transaction.FullName -Raw | ConvertFrom-Json).TransactionId
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- transaction list --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw "Transaction list завершился ошибкой." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- transaction inspect $id --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw "Transaction inspect завершился ошибкой." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- transaction recover $id --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw "Transaction recover завершился ошибкой." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- transaction rollback $id --home $stateHome
+          if ($LASTEXITCODE -ne 2) { throw "Rollback без --yes не заблокирован." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- workspace rollback $transaction.FullName --yes --home $stateHome
           if ($LASTEXITCODE -ne 0) { throw "Workspace rollback завершился ошибкой." }
           if (Test-Path $managedFile) { throw "Rollback не удалил managed file." }
@@ -167,7 +176,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Environment plan завершился ошибкой." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- environment apply $profile --yes --home $stateHome
           if ($LASTEXITCODE -ne 0) { throw "Environment apply завершился ошибкой." }
-          $manifest = Get-ChildItem -LiteralPath (Join-Path $stateHome "backups/environment") -Filter manifest.json -File -Recurse |
+          $manifest = Get-ChildItem -LiteralPath (Join-Path $stateHome "backups/transactions") -Filter transaction.json -File -Recurse |
             Sort-Object LastWriteTimeUtc -Descending |
             Select-Object -First 1
           if (-not $manifest) { throw "Checkpoint manifest не создан." }

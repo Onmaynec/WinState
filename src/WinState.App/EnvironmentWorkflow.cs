@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WinState.Apply;
 using WinState.Core.Planning;
 using WinState.Core.Profiles;
 using WinState.Domain.Planning;
@@ -190,7 +191,6 @@ public sealed class EnvironmentWorkflow
         bool automaticRollback,
         CancellationToken cancellationToken)
     {
-        var startedAt = DateTimeOffset.UtcNow;
         var plan = await PlanAsync(profilePath, variables, environment, cancellationToken);
         if (!plan.Validation.IsValid)
         {
@@ -222,132 +222,25 @@ public sealed class EnvironmentWorkflow
                 "Система уже соответствует environment-секции профиля.");
         }
 
-        var transactionId = $"env-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-        var backupDirectory = Path.Combine(
-            _options.HomeDirectory,
-            "backups",
-            EnvironmentProfileMapper.ProviderId,
-            transactionId);
-        Directory.CreateDirectory(backupDirectory);
-        var executionContext = new ProviderExecutionContext(
-            transactionId,
-            false,
-            backupDirectory);
-        var prepared = new List<EnvironmentCheckpointAction>();
-        foreach (var action in plan.Actions)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var checkpoint = await _provider.PrepareRollbackAsync(
-                action,
-                executionContext,
-                cancellationToken);
-            if (!checkpoint.IsSupported || string.IsNullOrWhiteSpace(checkpoint.BackupReference))
-            {
-                throw new InvalidDataException(
-                    $"Не удалось создать checkpoint для действия {action.Id}: {checkpoint.Message}");
-            }
+        var report = await CreateEngine().ExecuteAsync(new ApplyEngineRequest(
+            plan.Loaded.Profile.Metadata.Name, Path.GetDirectoryName(Path.GetFullPath(profilePath))!,
+            Path.Combine(_options.HomeDirectory, "backups"), plan.Actions,
+            new ApplyEngineOptions { AutomaticRollback = automaticRollback, AllowAdministrator = allowMachineScope },
+            ApplyEngine.IsAdministrator()), cancellationToken);
+        return await ConvertReportAsync(report, "apply", cancellationToken);
+    }
 
-            prepared.Add(new EnvironmentCheckpointAction(
-                action.Id,
-                action.ProviderId,
-                checkpoint.BackupReference));
-        }
+    private ApplyEngine CreateEngine() => new([new EnvironmentApplyExecutor(_provider)]);
 
-        var manifestPath = Path.Combine(backupDirectory, "manifest.json");
-        var manifest = new EnvironmentCheckpointManifest
-        {
-            TransactionId = transactionId,
-            ProfileName = plan.Loaded.Profile.Metadata.Name,
-            ProfilePath = Path.GetFullPath(profilePath),
-            CreatedAt = startedAt,
-            Actions = prepared
-        };
-        await WriteManifestAsync(manifestPath, manifest, cancellationToken);
-
-        var reports = new List<EnvironmentActionReport>();
-        var applied = new List<EnvironmentCheckpointAction>();
-        var succeeded = true;
-        var verified = true;
-        foreach (var action in plan.Actions)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var backup = prepared.Single(item => item.ActionId == action.Id);
-            var appliedResult = await _provider.ApplyAsync(action, executionContext, cancellationToken);
-            if (appliedResult.Status != ActionStatus.Succeeded)
-            {
-                reports.Add(new EnvironmentActionReport(
-                    action.Id,
-                    appliedResult.Status,
-                    appliedResult.Message,
-                    backup.BackupReference));
-                succeeded = false;
-                verified = false;
-                break;
-            }
-
-            applied.Add(backup);
-            var verification = await _provider.VerifyAsync(
-                action,
-                executionContext,
-                cancellationToken);
-            if (!verification.IsMatch)
-            {
-                reports.Add(new EnvironmentActionReport(
-                    action.Id,
-                    ActionStatus.VerificationFailed,
-                    verification.Message,
-                    backup.BackupReference));
-                succeeded = false;
-                verified = false;
-                break;
-            }
-
-            reports.Add(new EnvironmentActionReport(
-                action.Id,
-                ActionStatus.Succeeded,
-                verification.Message,
-                backup.BackupReference));
-        }
-
-        var rolledBack = false;
-        if (!succeeded && automaticRollback)
-        {
-            rolledBack = await RollbackActionsAsync(
-                applied,
-                executionContext,
-                reports,
-                cancellationToken);
-        }
-
-        var finalStatus = succeeded
-            ? "succeeded"
-            : rolledBack
-                ? "rolled-back"
-                : "failed";
-        manifest = manifest with { Status = finalStatus };
-        await WriteManifestAsync(manifestPath, manifest, cancellationToken);
-        await RecordHistoryAsync(
-            transactionId,
-            plan.Loaded.Profile.Metadata.Name,
-            startedAt,
-            finalStatus,
-            "apply",
-            reports,
-            cancellationToken);
-
-        return new EnvironmentExecutionReport(
-            transactionId,
-            plan.Loaded.Profile.Metadata.Name,
-            succeeded,
-            verified,
-            rolledBack,
-            manifestPath,
-            reports,
-            succeeded
-                ? "Environment plan применён и проверен."
-                : rolledBack
-                    ? "Применение завершилось ошибкой; выполнен автоматический rollback."
-                    : "Применение завершилось ошибкой; rollback выполнен не полностью.");
+    private async Task<EnvironmentExecutionReport> ConvertReportAsync(ApplyEngineReport report, string mode,
+        CancellationToken cancellationToken)
+    {
+        var actions = report.Results.Select(item => new EnvironmentActionReport(
+            item.ActionId, item.Status, item.Message, item.BackupReference)).ToArray();
+        await RecordHistoryAsync(report.TransactionId, report.ProfileId,
+            report.StartedAt, report.Status.ToString(), mode, actions, cancellationToken);
+        return new EnvironmentExecutionReport(report.TransactionId, report.ProfileId, report.Succeeded,
+            report.Verified, report.RolledBack, report.ManifestPath, actions, report.Message);
     }
 
     public async Task<IReadOnlyList<EnvironmentCheckpointEntry>> ListCheckpointsAsync(
@@ -357,16 +250,16 @@ public sealed class EnvironmentWorkflow
             _options.HomeDirectory,
             "backups",
             EnvironmentProfileMapper.ProviderId);
-        if (!Directory.Exists(root))
-        {
-            return Array.Empty<EnvironmentCheckpointEntry>();
-        }
-
-        var result = new List<EnvironmentCheckpointEntry>();
-        foreach (var manifestPath in Directory.EnumerateFiles(
-            root,
-            "manifest.json",
-            SearchOption.AllDirectories))
+        var backupRoot = Path.Combine(_options.HomeDirectory, "backups");
+        var transactions = await CreateEngine().ListTransactionsAsync(backupRoot, cancellationToken);
+        var result = transactions.Where(transaction => transaction.Plan.Count > 0 && transaction.Plan.All(
+                action => action.ProviderId == EnvironmentProfileMapper.ProviderId))
+            .Select(item => new EnvironmentCheckpointEntry(item.TransactionId, item.ProfileId, item.StartedAt,
+                Path.Combine(backupRoot, "transactions", item.TransactionId, "transaction.json"),
+                item.Plan.Count, item.Status.ToString())).ToList();
+        var legacy = Directory.Exists(root) ? Directory.EnumerateFiles(root, "manifest.json", SearchOption.AllDirectories)
+            : Enumerable.Empty<string>();
+        foreach (var manifestPath in legacy)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -405,16 +298,41 @@ public sealed class EnvironmentWorkflow
                 "Environment Provider изменяет User/Machine environment только в Windows.");
         }
 
-        var manifestPath = Directory.Exists(checkpointPath)
-            ? Path.Combine(checkpointPath, "manifest.json")
-            : checkpointPath;
+        var fullPath = Path.GetFullPath(checkpointPath);
+        var backupRoot = Path.Combine(_options.HomeDirectory, "backups");
+        var relative = Path.GetRelativePath(backupRoot, fullPath);
+        if (Path.IsPathRooted(relative) || relative == ".." ||
+            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException("Checkpoint не принадлежит текущему home; укажите --home.");
+        var unifiedPath = Directory.Exists(fullPath) && File.Exists(Path.Combine(fullPath, "transaction.json"))
+            ? Path.Combine(fullPath, "transaction.json") : fullPath;
+        if (Path.GetFileName(unifiedPath) == "transaction.json")
+        {
+            var engine = CreateEngine();
+            var transaction = await engine.InspectAsync(unifiedPath, cancellationToken);
+            if (transaction.Plan.Any(action => action.ProviderId != EnvironmentProfileMapper.ProviderId))
+                throw new InvalidDataException("Журнал не является транзакцией Environment.");
+            return await ConvertReportAsync(await engine.RollbackAsync(unifiedPath, cancellationToken),
+                "rollback", cancellationToken);
+        }
+        using var transactionLock = TransactionSafety.Acquire(backupRoot);
+        var manifestPath = Directory.Exists(fullPath) ? Path.Combine(fullPath, "manifest.json") : fullPath;
         var manifest = await ReadManifestAsync(manifestPath, cancellationToken);
+        if (manifest.Status == "rolled-back")
+            return new EnvironmentExecutionReport(manifest.TransactionId, manifest.ProfileName, true, true, true,
+                manifestPath, [], "Checkpoint уже восстановлен.");
+        await TransactionSafety.EnsureAllowedAsync(backupRoot, manifestPath, manifest.CreatedAt, cancellationToken);
+        // Legacy schema has no per-action WAL: only successful apply proves actions were executed.
+        if (manifest.Status != "succeeded")
+            throw new InvalidOperationException("Legacy checkpoint не доказывает, какие действия выполнены; требуется ручное восстановление.");
         var startedAt = DateTimeOffset.UtcNow;
         var executionContext = new ProviderExecutionContext(
             $"rollback-{manifest.TransactionId}",
             false,
             Path.GetDirectoryName(manifestPath) ?? _options.HomeDirectory);
         var reports = new List<EnvironmentActionReport>();
+        manifest = manifest with { Status = "rolling-back" };
+        await WriteManifestAsync(manifestPath, manifest, CancellationToken.None);
         var succeeded = true;
         foreach (var item in manifest.Actions.Reverse())
         {
@@ -452,30 +370,6 @@ public sealed class EnvironmentWorkflow
             succeeded
                 ? "Checkpoint успешно восстановлен."
                 : "Часть действий checkpoint не удалось восстановить.");
-    }
-
-    private async Task<bool> RollbackActionsAsync(
-        IReadOnlyCollection<EnvironmentCheckpointAction> applied,
-        ProviderExecutionContext context,
-        ICollection<EnvironmentActionReport> reports,
-        CancellationToken cancellationToken)
-    {
-        var succeeded = true;
-        foreach (var item in applied.Reverse())
-        {
-            var result = await _provider.RollbackAsync(
-                new RollbackAction(item.ActionId, item.ProviderId, item.BackupReference),
-                context,
-                cancellationToken);
-            reports.Add(new EnvironmentActionReport(
-                item.ActionId,
-                result.Succeeded ? ActionStatus.RolledBack : ActionStatus.RollbackFailed,
-                result.Message,
-                item.BackupReference));
-            succeeded &= result.Succeeded;
-        }
-
-        return succeeded;
     }
 
     private async Task RecordHistoryAsync(
@@ -520,10 +414,8 @@ public sealed class EnvironmentWorkflow
         EnvironmentCheckpointManifest manifest,
         CancellationToken cancellationToken)
     {
-        await File.WriteAllTextAsync(
-            path,
-            JsonSerializer.Serialize(manifest, JsonOptions),
-            cancellationToken);
+        await TransactionSafety.WriteDurableAsync(path,
+            JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions), cancellationToken);
     }
 
     private static async Task<EnvironmentCheckpointManifest> ReadManifestAsync(
@@ -536,6 +428,9 @@ public sealed class EnvironmentWorkflow
         }
 
         var json = await File.ReadAllTextAsync(path, cancellationToken);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("SchemaVersion", out var schema) || schema.GetInt32() != 1)
+            throw new InvalidDataException("Неизвестная схема Environment checkpoint.");
         return JsonSerializer.Deserialize<EnvironmentCheckpointManifest>(json, JsonOptions)
             ?? throw new InvalidDataException("Checkpoint manifest повреждён.");
     }

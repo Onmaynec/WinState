@@ -84,6 +84,7 @@ public sealed class WinStateApplication : IAsyncDisposable
         services.AddSingleton<IApplyProviderExecutor, WingetApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor, WindowsFeatureApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor, WindowsSystemApplyExecutor>();
+        services.AddSingleton<IApplyProviderExecutor>(provider => provider.GetRequiredService<WorkspaceControlWorkflow>().CreateExecutor());
         services.AddSingleton<ApplyEngine>();
         services.AddSingleton<UnifiedApplyWorkflow>();
         services.AddSingleton<CaptureWorkflow>();
@@ -254,6 +255,21 @@ public sealed class WinStateApplication : IAsyncDisposable
         CancellationToken cancellationToken)
         => _services.GetRequiredService<UnifiedApplyWorkflow>()
             .RollbackAsync(manifestPath, cancellationToken);
+
+    public Task<IReadOnlyList<ApplyTransactionManifest>> ListTransactionsAsync(CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().ListTransactionsAsync(cancellationToken);
+
+    public Task<ApplyTransactionManifest> InspectTransactionAsync(string id, CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().InspectAsync(id, cancellationToken);
+
+    public Task<ApplyTransactionManifest> RecoverTransactionAsync(string id, CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().RecoverAsync(id, cancellationToken);
+
+    public Task<ApplyTransactionManifest> AcknowledgeTransactionAsync(string id, CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().AcknowledgeAsync(id, cancellationToken);
+
+    public string TransactionPath(string id)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().TransactionPath(id);
 
     public Task<UnifiedApplyStatusReport> GetUnifiedApplyStatusAsync(
         CancellationToken cancellationToken)

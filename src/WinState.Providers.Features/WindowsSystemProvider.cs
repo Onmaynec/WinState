@@ -780,7 +780,7 @@ public sealed class WindowsSystemClient : IWindowsSystemClient
 
         var outputTask = process.StandardOutput.ReadToEndAsync();
         var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(cancellationToken);
+        await ExternalProcess.WaitForExitAsync(process, cancellationToken);
         var output = await outputTask;
         var error = await errorTask;
         var message = string.Join(" ", (string.IsNullOrWhiteSpace(error) ? output : error)
@@ -1081,7 +1081,13 @@ public sealed class WindowsSystemProvider : IStateProvider, IRollbackProvider
 
         return Action(resource, absent ? ActionType.Remove : current.Exists ? ActionType.Modify : ActionType.Create,
             absent ? RiskLevel.High : profile.Hive == "HKLM" ? RiskLevel.Medium : RiskLevel.Low,
-            profile.Hive == "HKLM", $"{(absent ? "Удалить" : "Настроить")} Registry value {profile.Hive}\\{profile.Path}\\{profile.Name}.");
+            profile.Hive == "HKLM", $"{(absent ? "Удалить" : "Настроить")} Registry value {profile.Hive}\\{profile.Path}\\{profile.Name}.") with
+        {
+            CurrentProperties = new Dictionary<string, StateValue>
+            {
+                ["snapshot"] = StateValue.From(JsonSerializer.Serialize(current, JsonOptions))
+            }
+        };
     }
 
     private async Task<PlannedAction?> PlanServiceAsync(StateResource resource, CancellationToken cancellationToken)
@@ -1102,7 +1108,13 @@ public sealed class WindowsSystemProvider : IStateProvider, IRollbackProvider
 
         var risk = profile.State == "stopped" || profile.StartMode == "disabled" ? RiskLevel.High : RiskLevel.Medium;
         return Action(resource, ActionType.Modify, risk, true,
-            $"Настроить service '{profile.Name}': state={profile.State}, startMode={profile.StartMode}.");
+            $"Настроить service '{profile.Name}': state={profile.State}, startMode={profile.StartMode}.") with
+        {
+            CurrentProperties = new Dictionary<string, StateValue>
+            {
+                ["snapshot"] = StateValue.From(JsonSerializer.Serialize(current, JsonOptions))
+            }
+        };
     }
 
     private async Task<PlannedAction?> PlanStartupAsync(StateResource resource, CancellationToken cancellationToken)
@@ -1117,7 +1129,13 @@ public sealed class WindowsSystemProvider : IStateProvider, IRollbackProvider
 
         return Action(resource, absent ? ActionType.Remove : current.Exists ? ActionType.Modify : ActionType.Create,
             absent ? RiskLevel.High : RiskLevel.Medium, profile.Scope == "machine",
-            $"{(absent ? "Удалить" : "Настроить")} startup entry '{profile.Name}' ({profile.Scope}).");
+            $"{(absent ? "Удалить" : "Настроить")} startup entry '{profile.Name}' ({profile.Scope}).") with
+        {
+            CurrentProperties = new Dictionary<string, StateValue>
+            {
+                ["snapshot"] = StateValue.From(JsonSerializer.Serialize(current, JsonOptions))
+            }
+        };
     }
 
     private async Task<PlannedAction?> PlanTaskAsync(StateResource resource, CancellationToken cancellationToken)
@@ -1133,7 +1151,13 @@ public sealed class WindowsSystemProvider : IStateProvider, IRollbackProvider
         return Action(resource, absent ? ActionType.Remove : current.Exists ? ActionType.Update : ActionType.Create,
             absent ? RiskLevel.High : profile.RunLevel == "highest" ? RiskLevel.High : RiskLevel.Medium,
             profile.RunLevel == "highest" || profile.Schedule == "startup",
-            $"{(absent ? "Удалить" : "Настроить")} scheduled task '{profile.Name}'.");
+            $"{(absent ? "Удалить" : "Настроить")} scheduled task '{profile.Name}'.") with
+        {
+            CurrentProperties = new Dictionary<string, StateValue>
+            {
+                ["snapshot"] = StateValue.From(JsonSerializer.Serialize(current, JsonOptions))
+            }
+        };
     }
 
     private static PlannedAction Action(

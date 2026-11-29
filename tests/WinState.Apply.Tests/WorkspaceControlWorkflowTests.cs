@@ -1,4 +1,6 @@
 using WinState.App;
+using WinState.Apply;
+using WinState.Domain.Transactions;
 using Xunit;
 
 namespace WinState.Apply.Tests;
@@ -205,7 +207,8 @@ public sealed class WorkspaceControlWorkflowTests
             var status = await workflow.GetStatusAsync(CancellationToken.None);
             Assert.Equal(0, status.OwnedGitSettings);
             var path = Assert.IsType<string>(status.LatestTransactionPath);
-            Assert.Contains("failed-rolled-back", await File.ReadAllTextAsync(path));
+            Assert.Equal(TransactionStatus.RolledBack,
+                (await new ApplyEngine([]).InspectAsync(path, CancellationToken.None)).Status);
             // Второй rollback не должен трогать изменения, сделанные пользователем после восстановления.
             await git.WriteGlobalAsync("winstate.test", "external", CancellationToken.None);
             var repeat = await workflow.RollbackAsync(path, CancellationToken.None);
@@ -236,7 +239,8 @@ public sealed class WorkspaceControlWorkflowTests
             Assert.False(rollback.Succeeded);
             Assert.Equal(1, rollback.SkippedActions);
             Assert.True(File.Exists(foreign));
-            Assert.Contains("partially-rolled-back", await File.ReadAllTextAsync(execution.TransactionPath));
+            Assert.Equal(TransactionStatus.RollbackFailed,
+                (await new ApplyEngine([]).InspectAsync(execution.TransactionPath, CancellationToken.None)).Status);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -262,6 +266,34 @@ public sealed class WorkspaceControlWorkflowTests
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 workflow.ApplyAsync(manifest, false, false, null, CancellationToken.None));
             Assert.False(File.Exists(Path.Combine(root, "managed.txt")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task UnifiedWorkspaceRollbackDoesNotOverwriteExternalFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"winstate-workspace-external-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var manifest = Path.Combine(root, "workspace.json");
+            var target = Path.Combine(root, "managed.txt");
+            await File.WriteAllTextAsync(target, "old");
+            await File.WriteAllTextAsync(manifest, """
+                {"schemaVersion":1,"name":"Test","files":[{"path":"managed.txt","content":"new"}]}
+                """);
+            var workflow = new WorkspaceControlWorkflow(Path.Combine(root, "home"), new FakeGitClient(), new FakeModuleClient());
+            var execution = await workflow.ApplyAsync(manifest, false, false, null, CancellationToken.None);
+            Assert.True(execution.Succeeded);
+            Assert.Contains("transactions", execution.TransactionPath);
+            await File.WriteAllTextAsync(target, "external");
+            var rollback = await workflow.RollbackAsync(execution.TransactionPath, CancellationToken.None);
+            Assert.False(rollback.Succeeded);
+            Assert.Equal("external", await File.ReadAllTextAsync(target));
+            await File.WriteAllTextAsync(target, "new");
+            Assert.True((await workflow.RollbackAsync(execution.TransactionPath, CancellationToken.None)).Succeeded);
+            Assert.Equal("old", await File.ReadAllTextAsync(target));
         }
         finally { Directory.Delete(root, true); }
     }
