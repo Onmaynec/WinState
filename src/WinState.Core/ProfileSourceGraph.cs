@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace WinState.Core.Profiles;
@@ -262,10 +263,32 @@ internal sealed class ProfileGraphLoader
         var body = new YamlMappingNode();
         foreach (var item in mapping.Children)
             if (ResourceFields.Contains(Scalar(item.Key, "key"), StringComparer.Ordinal))
-                body.Add(item.Key, item.Value);
+                body.Add(CloneBlock(item.Key), CloneBlock(item.Value));
         using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
         new YamlStream(new YamlDocument(body)).Save(writer, true);
         _layers.Add(new ProfileLayer(RelativeOrigin(origin), writer.ToString()));
+    }
+
+    // Re-emit a bounded, acyclic copy. RepresentationModel can preserve flow style
+    // inconsistently when detached nodes are put in another document.
+    private static YamlNode CloneBlock(YamlNode node)
+    {
+        if (node is YamlMappingNode map)
+        {
+            var copy = new YamlMappingNode { Style = MappingStyle.Block, Tag = map.Tag };
+            foreach (var pair in map.Children)
+                copy.Add(CloneBlock(pair.Key), CloneBlock(pair.Value));
+            return copy;
+        }
+        if (node is YamlSequenceNode sequence)
+        {
+            var copy = new YamlSequenceNode { Style = SequenceStyle.Block, Tag = sequence.Tag };
+            foreach (var item in sequence.Children)
+                copy.Add(CloneBlock(item));
+            return copy;
+        }
+        var scalar = (YamlScalarNode)node;
+        return new YamlScalarNode(scalar.Value!) { Style = scalar.Style, Tag = scalar.Tag };
     }
 
     private string RelativeOrigin(string origin)
