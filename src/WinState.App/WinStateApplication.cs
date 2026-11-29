@@ -265,6 +265,9 @@ public sealed class WinStateApplication : IAsyncDisposable
     public Task<ApplyTransactionManifest> RecoverTransactionAsync(string id, CancellationToken cancellationToken)
         => _services.GetRequiredService<UnifiedApplyWorkflow>().RecoverAsync(id, cancellationToken);
 
+    public Task<ApplyTransactionManifest> AcknowledgeTransactionAsync(string id, CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().AcknowledgeAsync(id, cancellationToken);
+
     public string TransactionPath(string id)
         => _services.GetRequiredService<UnifiedApplyWorkflow>().TransactionPath(id);
 

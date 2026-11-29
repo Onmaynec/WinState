@@ -265,6 +265,32 @@ public sealed class ApplyEngineTests
         Assert.True((await engine.RollbackAsync(first.ManifestPath, CancellationToken.None)).RolledBack);
     }
 
+    [Fact]
+    public async Task ManualAcknowledgementRetainsHistoryAndProtectsOlderTransactions()
+    {
+        using var directory = new TemporaryDirectory();
+        var executor = new FakeExecutor("provider-a");
+        var engine = new ApplyEngine([executor]);
+        var request = new ApplyEngineRequest("profile", directory.Path, directory.Path,
+            [Action("a", "provider-a", RiskLevel.Low)], new ApplyEngineOptions());
+        var first = await engine.ExecuteAsync(request, CancellationToken.None);
+        executor.CrashAfterApply = true;
+        await Assert.ThrowsAsync<SimulatedCrash>(() => engine.ExecuteAsync(request with
+            { Actions = [Action("b", "provider-a", RiskLevel.Low)] }, CancellationToken.None));
+        var interrupted = (await engine.ListTransactionsAsync(directory.Path, CancellationToken.None)).First();
+        var path = System.IO.Path.Combine(directory.Path, "transactions", interrupted.TransactionId, "transaction.json");
+        var acknowledged = await engine.AcknowledgeAsync(path, CancellationToken.None);
+        Assert.Equal(TransactionStatus.ManuallyAcknowledged, acknowledged.Status);
+        Assert.Equal(ActionStatus.Running, acknowledged.Results.Last().Status);
+        Assert.True(executor.Contains("b"));
+        Assert.False(ApplyEngine.CanResume(acknowledged));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.RollbackAsync(first.ManifestPath, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.RollbackAsync(path, CancellationToken.None));
+        executor.CrashAfterApply = false;
+        Assert.True((await engine.ExecuteAsync(request with
+            { Actions = [Action("c", "provider-a", RiskLevel.Low)] }, CancellationToken.None)).Succeeded);
+    }
+
     private sealed class SimulatedCrash : Exception { }
 
     private static PlannedAction Action(

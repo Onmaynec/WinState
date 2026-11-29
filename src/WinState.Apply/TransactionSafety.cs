@@ -81,6 +81,8 @@ public static class TransactionSafety
                     continue;
                 cancellationToken.ThrowIfCancellationRequested();
                 using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellationToken));
+                if (json.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException($"Повреждённый журнал: {path}");
                 var properties = json.RootElement.EnumerateObject().ToDictionary(
                     item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
                 if (!properties.TryGetValue("status", out var status)
@@ -101,7 +103,8 @@ public static class TransactionSafety
                         throw new InvalidDataException($"Неизвестный статус: {path}");
                     safe = statusNumber == (int)WinState.Domain.Transactions.TransactionStatus.RolledBack;
                     successful = statusNumber == (int)WinState.Domain.Transactions.TransactionStatus.Succeeded
-                        || statusNumber == (int)WinState.Domain.Transactions.TransactionStatus.SucceededRebootPending;
+                        || statusNumber == (int)WinState.Domain.Transactions.TransactionStatus.SucceededRebootPending
+                        || statusNumber == (int)WinState.Domain.Transactions.TransactionStatus.ManuallyAcknowledged;
                 }
                 if (safe)
                     continue;

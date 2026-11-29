@@ -446,9 +446,9 @@ internal static class WinStateCli
                 Console.WriteLine($"{item.StartedAt:u}  {item.Status,-24}  {item.TransactionId}  {item.ProfileId}");
             return 0;
         }
-        if (args.Count != 3 || subcommand is not ("inspect" or "recover" or "resume" or "rollback"))
+        if (args.Count != 3 || subcommand is not ("inspect" or "recover" or "resume" or "rollback" or "acknowledge"))
         {
-            Console.Error.WriteLine("Использование: winstate transaction list|inspect <id>|recover <id>|resume <id> --yes|rollback <id> --yes");
+            Console.Error.WriteLine("Использование: winstate transaction list|inspect <id>|recover <id>|resume <id> --yes|rollback <id> --yes|acknowledge <id> --yes");
             return 2;
         }
         var id = args[2];
@@ -465,12 +465,25 @@ internal static class WinStateCli
                 Console.WriteLine($"[{(latest.TryGetValue(action.Id, out var result) ? result.Status.ToString() : "Pending")}] {action.ProviderId}: {action.Id}");
             Console.WriteLine(ApplyEngine.CanResume(manifest) ? "Resume доступен." :
                 "Resume недоступен; проверьте статус, при необходимости выполните rollback.");
+            if (subcommand == "recover" && !ApplyEngine.CanResume(manifest) &&
+                manifest.Status is not (WinState.Domain.Transactions.TransactionStatus.Succeeded
+                    or WinState.Domain.Transactions.TransactionStatus.SucceededRebootPending
+                    or WinState.Domain.Transactions.TransactionStatus.RolledBack
+                    or WinState.Domain.Transactions.TransactionStatus.ManuallyAcknowledged))
+                return 7;
             return 0;
         }
         if (!invocation.AssumeYes)
         {
-            Console.Error.WriteLine("[ЗАЩИТА] Resume и rollback требуют --yes.");
+            Console.Error.WriteLine("[ЗАЩИТА] Resume, rollback и acknowledge требуют --yes.");
             return 2;
+        }
+        if (subcommand == "acknowledge")
+        {
+            var acknowledged = await application.AcknowledgeTransactionAsync(id, cancellationToken);
+            Console.WriteLine($"{acknowledged.TransactionId}  {acknowledged.Status}");
+            Console.WriteLine("Зафиксирована ручная проверка оператором. Состояние системы не изменено; автоматический откат запрещён.");
+            return 0;
         }
         var path = application.TransactionPath(id);
         var report = subcommand == "resume"
@@ -806,6 +819,7 @@ internal static class WinStateCli
           winstate transaction recover <id>         Сверить незавершённое действие с системой
           winstate transaction resume <id> --yes    Продолжить подтверждённую транзакцию
           winstate transaction rollback <id> --yes  Восстановить контрольные точки
+          winstate transaction acknowledge <id> --yes  Закрыть после ручной проверки (без мутаций)
 
         Система и восстановление:
           winstate environment status               Показать состояние Environment Provider

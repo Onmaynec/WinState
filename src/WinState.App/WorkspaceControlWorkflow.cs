@@ -228,21 +228,29 @@ public sealed class WorkspaceControlWorkflow
             return new RollbackPreparationResult(true, path, "Workspace checkpoint создан.");
         }
 
+        public async Task ValidateCheckpointAsync(PlannedAction action, string backupReference,
+            CancellationToken cancellationToken)
+        {
+            var entry = JsonSerializer.Deserialize<WorkspaceTransactionEntry>(
+                await File.ReadAllTextAsync(backupReference, cancellationToken), JsonOptions)
+                ?? throw new InvalidDataException("Workspace checkpoint повреждён.");
+            if (entry.BackupPath is null)
+                return;
+            var relative = Path.GetRelativePath(Path.GetDirectoryName(backupReference)!, entry.BackupPath);
+            if (Path.IsPathRooted(relative) || relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw new InvalidDataException("Workspace backup находится за пределами checkpoint.");
+            if (string.IsNullOrWhiteSpace(entry.BackupSha256) || !string.Equals(entry.BackupSha256,
+                await TransactionSafety.HashAsync(entry.BackupPath, cancellationToken), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Контрольная сумма backup не совпадает.");
+        }
+
         public async Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context,
             CancellationToken cancellationToken)
         {
             var payload = Decode(action);
             var ownership = await owner.LoadOwnershipAsync(cancellationToken);
             await owner.ValidateActionAsync(payload.Action, payload.Bytes, ownership, cancellationToken);
-            if (action.SupportsRollback)
-            {
-                var entry = JsonSerializer.Deserialize<WorkspaceTransactionEntry>(
-                    await File.ReadAllTextAsync(CheckpointPath(action, context), cancellationToken), JsonOptions)
-                    ?? throw new InvalidDataException("Workspace checkpoint повреждён.");
-                if (entry.BackupPath is not null && !string.Equals(entry.BackupSha256,
-                    await TransactionSafety.HashAsync(entry.BackupPath, cancellationToken), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Контрольная сумма backup не совпадает.");
-            }
             await owner.ApplyActionAsync(payload.Action, payload.Module, payload.Bytes, ownership, cancellationToken);
             await owner.VerifyActionAsync(payload.Action, payload.Module, cancellationToken);
             await owner.SaveOwnershipAsync(ownership, cancellationToken);

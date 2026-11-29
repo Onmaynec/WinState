@@ -368,7 +368,7 @@ public sealed class CyberNexusShell
         CancellationToken cancellationToken)
     {
         var transaction = SelectTransaction(
-            status.RecentTransactions.Where(item => item.Status != TransactionStatus.RolledBack
+            status.RecentTransactions.Where(item => item.Status is not (TransactionStatus.RolledBack or TransactionStatus.ManuallyAcknowledged)
                 && item.Results.Any(result => result.Status is ActionStatus.Succeeded or ActionStatus.Running
                     or ActionStatus.RollbackRunning or ActionStatus.RollbackFailed or ActionStatus.Failed
                     or ActionStatus.VerificationFailed)),

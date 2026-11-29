@@ -345,6 +345,9 @@ public sealed class UnifiedApplyWorkflow
     public Task<ApplyTransactionManifest> RecoverAsync(string id, CancellationToken cancellationToken)
         => _engine.RecoverAsync(TransactionPath(id), cancellationToken);
 
+    public Task<ApplyTransactionManifest> AcknowledgeAsync(string id, CancellationToken cancellationToken)
+        => _engine.AcknowledgeAsync(TransactionPath(id), cancellationToken);
+
     public string TransactionPath(string id)
     {
         if (string.IsNullOrWhiteSpace(id) || !id.StartsWith("txn-", StringComparison.Ordinal)

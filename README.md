@@ -28,6 +28,7 @@ winstate transaction inspect <id>
 winstate transaction recover <id>
 winstate transaction resume <id> --yes
 winstate transaction rollback <id> --yes
+winstate transaction acknowledge <id> --yes
 ```
 
 [Как устроено восстановление и его ограничения](docs/releases/v1.1.0.md).

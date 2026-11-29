@@ -15,6 +15,9 @@ public interface IApplyProviderExecutor
     Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context,
         CancellationToken cancellationToken) => Task.CompletedTask;
 
+    Task ValidateCheckpointAsync(PlannedAction action, string backupReference, CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
     Task<RollbackPreparationResult> PrepareRollbackAsync(
         PlannedAction action,
         ProviderExecutionContext context,
@@ -259,6 +262,8 @@ public sealed class ApplyEngine
         var root = TransactionSafety.RootForManifest(manifestPath);
         using var transactionLock = TransactionSafety.Acquire(root);
         var manifest = await ReadManifestAsync(manifestPath, cancellationToken);
+        if (manifest.Status == TransactionStatus.ManuallyAcknowledged)
+            throw new InvalidOperationException("Транзакция закрыта после ручной проверки; автоматический откат запрещён.");
         if (manifest.Status == TransactionStatus.RolledBack)
             return CreateReport(manifestPath, manifest, true, true, true, "Транзакция уже восстановлена.");
         await TransactionSafety.EnsureAllowedAsync(root, manifestPath, manifest.StartedAt, cancellationToken);
@@ -308,7 +313,8 @@ public sealed class ApplyEngine
         using var transactionLock = TransactionSafety.Acquire(root);
         var manifest = await ReadManifestAsync(manifestPath, cancellationToken);
         if (manifest.Status is TransactionStatus.Succeeded or TransactionStatus.SucceededRebootPending
-            or TransactionStatus.RolledBack or TransactionStatus.RollbackFailed or TransactionStatus.RollingBack)
+            or TransactionStatus.RolledBack or TransactionStatus.RollbackFailed or TransactionStatus.RollingBack
+            or TransactionStatus.ManuallyAcknowledged)
             return manifest;
         await TransactionSafety.EnsureAllowedAsync(root, manifestPath, manifest.StartedAt, cancellationToken);
         EnsureElevation(manifest);
@@ -325,6 +331,7 @@ public sealed class ApplyEngine
             if (checkpoint is null)
                 continue;
             await VerifyCheckpointAsync(manifestPath, manifest, checkpoint, cancellationToken);
+            await GetExecutor(action.ProviderId).ValidateCheckpointAsync(action, checkpoint.BackupReference, cancellationToken);
             var verification = await GetExecutor(action.ProviderId).VerifyAsync(action,
                 CreateContext(manifest.TransactionId, Path.GetDirectoryName(manifestPath)!, action.ProviderId,
                     manifest.IsElevated), cancellationToken);
@@ -345,8 +352,34 @@ public sealed class ApplyEngine
 
     public static bool CanResume(ApplyTransactionManifest manifest)
         => manifest.Status is not (TransactionStatus.Succeeded or TransactionStatus.SucceededRebootPending
-            or TransactionStatus.RolledBack or TransactionStatus.RollbackFailed or TransactionStatus.RollingBack)
+            or TransactionStatus.RolledBack or TransactionStatus.RollbackFailed or TransactionStatus.RollingBack
+            or TransactionStatus.ManuallyAcknowledged)
             && LatestResults(manifest.Results).All(result => result.Status is ActionStatus.Succeeded or ActionStatus.Skipped);
+
+    /// <summary>
+    /// Operator explicitly confirms manual review of incomplete/irreversible effects.
+    /// Does not assert successful apply/rollback and never changes resources.
+    /// </summary>
+    public async Task<ApplyTransactionManifest> AcknowledgeAsync(string manifestPath, CancellationToken cancellationToken)
+    {
+        var root = TransactionSafety.RootForManifest(manifestPath);
+        using var transactionLock = TransactionSafety.Acquire(root);
+        var manifest = await ReadManifestAsync(manifestPath, cancellationToken);
+        if (manifest.Status == TransactionStatus.ManuallyAcknowledged)
+            return manifest;
+        if (manifest.Status is TransactionStatus.Succeeded or TransactionStatus.SucceededRebootPending
+            or TransactionStatus.RolledBack || CanResume(manifest))
+            throw new InvalidOperationException("Закрытие вручную разрешено только для неоднозначных или не полностью восстановленных транзакций.");
+        await TransactionSafety.EnsureAllowedAsync(root, manifestPath, manifest.StartedAt, cancellationToken);
+        EnsureElevation(manifest);
+        manifest = manifest with
+        {
+            Status = TransactionStatus.ManuallyAcknowledged,
+            CompletedAt = DateTimeOffset.UtcNow
+        };
+        await WriteManifestAsync(manifestPath, manifest, cancellationToken);
+        return manifest;
+    }
 
     private static void EnsureElevation(ApplyTransactionManifest manifest)
     {
@@ -453,7 +486,10 @@ public sealed class ApplyEngine
                 await WriteManifestAsync(manifestPath, manifest, CancellationToken.None);
                 completed.Add(action.Id);
                 if (checkpoint is not null)
+                {
                     await VerifyCheckpointAsync(manifestPath, manifest, checkpoint, cancellationToken);
+                    await executor.ValidateCheckpointAsync(action, checkpoint.BackupReference, cancellationToken);
+                }
                 var applyResult = await executor.ApplyAsync(action, context, cancellationToken);
                 if (applyResult.Status != ActionStatus.Succeeded)
                 {
@@ -672,6 +708,7 @@ public sealed class ApplyEngine
             try
             {
                 await VerifyCheckpointAsync(manifestPath, manifest, checkpoint, cancellationToken);
+                await GetExecutor(action.ProviderId).ValidateCheckpointAsync(action, checkpoint.BackupReference, cancellationToken);
                 results.Add(new ApplyEngineActionResult(action.Id, action.ProviderId,
                     ActionStatus.RollbackRunning, startedAt, startedAt, "Начат откат.", checkpoint.BackupReference));
                 await WriteManifestAsync(manifestPath, manifest with { Results = results.ToArray() }, CancellationToken.None);

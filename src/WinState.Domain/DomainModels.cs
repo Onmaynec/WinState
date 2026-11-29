@@ -185,7 +185,7 @@ namespace WinState.Domain.Profiles
 
 namespace WinState.Domain.Transactions
 {
-    public enum TransactionStatus { Planned, Running, Succeeded, SucceededRebootPending, Partial, Failed, Cancelled, RolledBack, RollbackFailed, VerificationFailed, RollingBack }
+    public enum TransactionStatus { Planned, Running, Succeeded, SucceededRebootPending, Partial, Failed, Cancelled, RolledBack, RollbackFailed, VerificationFailed, RollingBack, ManuallyAcknowledged }
 
     public sealed record TransactionRecord
     {
