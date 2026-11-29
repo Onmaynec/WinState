@@ -97,7 +97,7 @@ public sealed class CyberForgeShell
             var allowIrreversible = !plan.Plan.ContainsIrreversible
                 || AnsiConsole.Confirm("[bold red]AUTHORIZE IRREVERSIBLE PACKAGE ACTIONS?[/]", false);
             var allowWorkspaceDelete = !plan.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
-                && action.Operation == WinState.Domain.Configuration.ActionType.Remove)
+                && action.Operation == WinState.Domain.Planning.ActionType.Remove)
                 || AnsiConsole.Confirm("[bold red]AUTHORIZE OWNED WORKSPACE DELETIONS?[/]", false);
             var allowWorkspaceModules = !plan.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
                 && action.Resource.ResourceType == "powershell.modules")

@@ -275,7 +275,7 @@ public sealed class CyberNexusShell
         var allowIrreversible = !report.Plan.ContainsIrreversible
             || AnsiConsole.Confirm("[bold red]AUTHORIZE ACTIONS WITHOUT ROLLBACK?[/]", false);
         var allowWorkspaceDelete = !report.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
-            && action.Operation == WinState.Domain.Configuration.ActionType.Remove)
+            && action.Operation == WinState.Domain.Planning.ActionType.Remove)
             || AnsiConsole.Confirm("[bold red]AUTHORIZE OWNED WORKSPACE DELETIONS?[/]", false);
         var allowWorkspaceModules = !report.Plan.OrderedActions.Any(action => action.ProviderId == "workspace"
             && action.Resource.ResourceType == "powershell.modules")
