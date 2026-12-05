@@ -1,6 +1,8 @@
-# 🗺️ План реализации WinState
+# План реализации WinState
 
-## ✅ Этапы 1–5 — фундамент (`0.1`–`0.5`)
+[Документация](README.md) · [Главная страница](../README.md)
+
+## Этапы 1–5 — фундамент (`0.1`–`0.5`)
 
 - доменная модель, provider contracts и dependency graph;
 - DI, конфигурация, SQLite и диагностика;
@@ -8,7 +10,7 @@
 - Environment Provider с checkpoint, verification и rollback;
 - интерактивный Control Center и CI demo mode.
 
-## ✅ Этап 6 — Apply Engine и Update Uplink (`0.6.0-alpha.1`)
+## Этап 6 — Apply Engine и Update Uplink (`0.6.0-alpha.1`)
 
 - единый multi-provider execution graph;
 - admin/Critical/irreversible policy gates;
@@ -16,7 +18,7 @@
 - GitHub Releases, Semantic Version, SHA-256 и безопасный updater;
 - self-contained `win-x64` / `win-arm64` packages.
 
-## ✅ Этап 7 — Packages и Windows Features (`0.7.0-alpha.1`)
+## Этап 7 — Packages и Windows Features (`0.7.0-alpha.1`)
 
 - production providers `packages.winget` и `windows.features`;
 - exact-ID package operations;
@@ -24,7 +26,7 @@
 - package/feature verification и rollback;
 - samples, schema, Forge UI и Windows CI.
 
-## ✅ Этап 8 — Registry, Services, Startup и Tasks (`0.8.0-alpha.1`)
+## Этап 8 — Registry, Services, Startup и Tasks (`0.8.0-alpha.1`)
 
 - production provider `windows.system`;
 - Registry allowlist `HKCU\\Software` и `HKLM\\SOFTWARE`;
@@ -33,7 +35,7 @@
 - per-resource backup payloads, verification и rollback;
 - SCM/Task Scheduler prerequisite CI.
 
-## ✅ Этап 9 — Capture и Drift (`0.9.0`)
+## Этап 9 — Capture и Drift (`0.9.0`)
 
 - первый стабильный релиз без prerelease-суффикса;
 - безопасный экспорт текущего состояния в YAML;
@@ -45,7 +47,7 @@
 - русская CLI, документация и GitHub Release notes;
 - stable releases автоматически становятся `Latest`.
 
-## ✅ Этап 10 — Workspace Control и Recovery (`1.0.0`)
+## Этап 10 — Workspace Control и Recovery (`1.0.0`)
 
 - Git global configuration provider;
 - PowerShell modules provider для `CurrentUser`;
@@ -72,11 +74,22 @@
 - регрессионные тесты меню Forge;
 - актуализация release pipeline.
 
-## Следующие направления после 1.0
+## Этап 12 — Transaction Engine 2.0 (1.1.0)
+
+- единый журнал схемы 2 для Workspace, Environment и Apply;
+- контрольные точки с SHA-256, межпроцессная блокировка;
+- recover, resume, rollback и ручное закрытие после проверки.
+
+## Этап 13 — Profile Engine 2.0 (1.2.0)
+
+- YAML Workspace, условные модули и overlays;
+- шаблоны, ссылки на секреты без материализации, lock-файл;
+- единый план и совместимость со схемой 1.
+
+## Следующие направления после 1.2
 
 Подробный порядок следующих релизов: [ROADMAP.md](../ROADMAP.md).
 
-- YAML-представление Workspace manifest;
 - расширенная работа с PowerShell repositories и offline module cache;
 - managed file templates с безопасным secret injection;
 - signed provenance/SBOM для release assets;

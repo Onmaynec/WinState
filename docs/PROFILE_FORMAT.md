@@ -1,4 +1,6 @@
-# 📝 Формат профиля WinState
+# Формат профиля WinState
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 > Схема 2 расширяет формат через `modules`, `overlays`, `workspace`, `secrets`. См. [синтаксис, приоритеты и lock](releases/v1.2.0.md).
 
@@ -52,7 +54,7 @@ features:
     includeParents: true
 ```
 
-## 🪪 Metadata
+## Metadata
 
 | Поле | Назначение |
 |---|---|
@@ -61,7 +63,7 @@ features:
 | `author` | автор или команда |
 | `profileVersion` | версия самого профиля, минимум `1` |
 
-## ⚙️ Settings
+## Settings
 
 | Поле | Текущее поведение |
 |---|---|
@@ -69,7 +71,7 @@ features:
 | `removeUnmanagedPackages` | в `0.7` не удаляет неизвестные packages без ownership |
 | `allowReboot` | описывает намерение профиля; скрытая перезагрузка не выполняется |
 
-## 🧬 Includes и inheritance
+## Includes и inheritance
 
 `extends` и `includes` загружаются относительно файла-владельца. Profile Engine:
 
@@ -87,7 +89,7 @@ packages                 → overlay по source + package ID
 features                 → overlay по FeatureName
 ```
 
-## 🧩 Variables
+## Variables
 
 Поддерживаются формы:
 
@@ -111,7 +113,7 @@ profileFile
 profileDirectory
 ```
 
-## 🌿 Environment
+## Environment
 
 ```yaml
 environment:
@@ -131,7 +133,7 @@ environment:
 
 PATH state: `present` или `absent`. Position: `prepend` или `append`.
 
-## 📦 Packages
+## Packages
 
 ```yaml
 packages:
@@ -156,7 +158,7 @@ packages:
 
 Новая установка может иметь rollback. Upgrade/uninstall считаются irreversible и требуют отдельного policy gate.
 
-## 🧱 Features
+## Features
 
 ```yaml
 features:
@@ -173,7 +175,7 @@ features:
 
 Все feature actions требуют administrator policy и могут перевести транзакцию в reboot-pending.
 
-## 🔐 Правила безопасности
+## Правила безопасности
 
 - secrets не записываются напрямую;
 - неизвестные packages не удаляются массово;

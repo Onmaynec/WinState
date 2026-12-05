@@ -1,16 +1,12 @@
-# 🧠 Unified Apply Engine
+# Unified Apply Engine
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 ## Назначение
 
 `WinState.Apply` — общий transaction engine для всех системных providers WinState. Он не знает о YAML, Spectre.Console, SQLite SQL или конкретных Windows API. На вход engine получает готовые `PlannedAction` и зарегистрированные `IApplyProviderExecutor`.
 
-В версии `0.6.0-alpha.1` подключён первый реальный adapter:
-
-```text
-EnvironmentApplyExecutor → EnvironmentStateProvider
-```
-
-Архитектура уже поддерживает несколько provider IDs в одном execution graph.
+В текущем execution graph зарегистрированы Environment, WinGet, Optional Features, Windows System и Workspace. Единая модель журнала используется начиная с 1.1.0; YAML-профиль всех провайдеров — с 1.2.0.
 
 ## Основные модели
 
@@ -47,20 +43,17 @@ EnvironmentApplyExecutor → EnvironmentStateProvider
 
 UI собирает эти разрешения отдельными подтверждениями. Provider не может самостоятельно обойти policy.
 
-## Checkpoint barrier
+## Контрольные точки
 
-До первого системного изменения engine вызывает `PrepareRollbackAsync` для **всех** reversible actions.
+Для каждого обратимого действия engine вызывает `PrepareRollbackAsync` непосредственно перед мутацией, записывает SHA-256 контрольной точки и сохраняет состояние Running в журнале.
 
 ```text
-prepare action A
-prepare action B
-prepare action C
-write transaction.json
-------------------------- checkpoint barrier
-apply action A
+validate action A → prepare checkpoint A → flush → persist Running A
+→ apply A → verify A → persist result A
+→ validate action B → prepare checkpoint B → ...
 ```
 
-Если хотя бы один обязательный checkpoint не создан, apply не начинается.
+Если обязательная контрольная точка не создана или не прошла проверку, действие не выполняется и движок инициирует восстановление уже начатых обратимых действий.
 
 ## Выполнение и verification
 
@@ -83,7 +76,7 @@ ApplyAsync
 ├── transaction.json
 └── providers/
     ├── environment/
-    └── <future-provider>/
+    └── <provider>/
 ```
 
 Manifest содержит:
@@ -104,13 +97,13 @@ Manifest содержит:
 
 `ResumeAsync` загружает manifest и пропускает actions со статусом `Succeeded`. Остальная часть graph выполняется в исходном dependency order.
 
-Resume разрешён для незавершённых или ошибочных состояний. Завершённые `Succeeded`, `RolledBack` и `RollbackFailed` повторно не запускаются.
+Resume разрешён только при подтверждённых предыдущих действиях и допустимом статусе транзакции. При неопределённом результате выполните `transaction recover`, а при несовпадении — rollback. Завершённые и восстановленные журналы повторно не запускаются.
 
 ## Cross-provider rollback
 
 Automatic и manual rollback:
 
-1. определяют успешно применённые actions;
+1. определяют начатые действия, которые подлежат восстановлению;
 2. обходят общий plan в обратном порядке;
 3. находят executor по `ProviderId`;
 4. передают provider backup reference;
@@ -126,7 +119,7 @@ Action может поставить `MayRequireReboot`. После успешн
 SucceededRebootPending
 ```
 
-если reboot ещё не разрешён и не оркестрирован. Автоматический reboot в `0.6` не выполняется.
+если reboot ещё не разрешён и не оркестрирован. Автоматическая перезагрузка не выполняется.
 
 ## Transaction Matrix
 
@@ -152,10 +145,9 @@ Cyber Nexus предоставляет каналы:
 
 ## Текущие ограничения
 
-- в production зарегистрирован только Environment adapter;
 - нет параллельного выполнения независимых actions;
 - нет Windows startup task для автоматического resume после reboot;
-- manual action и irreversible policy пока являются блокирующими primitives;
+- необратимые операции требуют разрешения и могут нуждаться в ручном восстановлении;
 - distributed/remote execution не входит в scope проекта.
 
 
@@ -164,7 +156,7 @@ Cyber Nexus предоставляет каналы:
 Начало каждого действия фиксируется в transaction.json со статусом Running до вызова провайдера.
 Откат включает начатые и непроверенные действия, использует последние статусы записей и фиксирует результат каждого rollback.
 При неопределённом действии Resume блокируется: выполните rollback, проверьте систему и создайте новый план.
-Схема 1 сохраняется; неизвестные версии журналов отклоняются. Это не заменяет полноценную защиту от одновременных процессов (запланирована в 1.1.0).
+В 1.0.1 использовалась схема 1; неизвестные версии журналов отклоняются. Межпроцессная блокировка и схема 2 реализованы в 1.1.0.
 
 
 ## Transaction Engine 2.0 (1.1.0)

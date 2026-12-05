@@ -1,4 +1,6 @@
-# 🛡️ Модель безопасности
+# Модель безопасности
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 > Profile Engine 2.0 проверяет наличие внешних secret refs, не подставляя их значения в ресурсы. Lock проверяет целостность выбранных входов, но не является цифровой подписью. См. [границы безопасности](releases/v1.2.0.md).
 
@@ -7,12 +9,12 @@
 - нет скрытых системных изменений;
 - нет apply без execution graph;
 - нет elevated/Critical/irreversible actions без отдельного разрешения;
-- нет первой мутации до подготовки обязательных checkpoints;
+- нет обратимой мутации без подготовленной контрольной точки и сохранённого намерения;
 - нет success без verification;
 - нет массового удаления unmanaged resources;
 - нет автоматической перезагрузки;
 - нет выполнения profile values как shell-команд;
-- нет сохранения токенов, паролей и private keys;
+- значения внешних secret refs не сохраняются и не материализуются; обычные ресурсы могут содержать конфиденциальные данные, поэтому не передавайте через них секреты;
 - нет self-update source checkout;
 - нет установки release ZIP без SHA-256 и marker validation.
 
@@ -50,9 +52,9 @@ Provider plans объединяются в общий graph. Engine повтор
 
 Provider описывает свойства action, но не принимает решение о пользовательском подтверждении.
 
-### Checkpoint barrier
+### Контрольные точки и блокировка
 
-Для всех reversible actions вызывается `PrepareRollbackAsync` до первого apply. Неудача одного обязательного checkpoint блокирует весь graph.
+Перед каждым обратимым действием вызывается `PrepareRollbackAsync`, сохраняется SHA-256 контрольной точки и записывается Running. Неудача подготовки блокирует дальнейшее выполнение и приводит к попытке отката начатых обратимых действий. Один writer на home сериализует изменение ресурсов процессами WinState.
 
 ### Persisted progress
 
@@ -64,7 +66,7 @@ Provider описывает свойства action, но не принимае�
 
 ### Automatic cross-provider rollback
 
-Automatic rollback включён по умолчанию. Engine проходит успешно применённые actions в обратном порядке и вызывает executor соответствующего provider.
+Automatic rollback включён по умолчанию. Engine проходит начатые и подлежащие восстановлению действия в обратном порядке и вызывает executor соответствующего provider.
 
 ### Cancellation
 
@@ -118,7 +120,7 @@ WinState не создаёт фиктивный checkpoint для upgrade/uninst
 
 ### Remove-unmanaged protection
 
-Поле `removeUnmanagedPackages` не запускает массовое удаление в `0.7`. Пока нет надёжного ownership store, неизвестные packages остаются нетронутыми.
+Поле `removeUnmanagedPackages` не запускает массовое удаление. Неизвестные пакеты остаются нетронутыми.
 
 ### Verification
 
@@ -175,7 +177,7 @@ WinState не должен постоянно работать от админи
 - actual SHA-256 вычисляется локально;
 - mismatch блокирует staging.
 
-SHA-256 подтверждает соответствие опубликованному asset, но не заменяет Authenticode signing. Signing запланирован до stable `1.0`.
+SHA-256 подтверждает соответствие опубликованному asset, но не заменяет подпись Authenticode. Release pipeline поддерживает подпись при наличии настроенного сертификата; фактический статус указан в marker.
 
 ### ZIP extraction и self-install
 

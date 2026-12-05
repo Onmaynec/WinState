@@ -1,10 +1,10 @@
-# 🟢 Cyber Nexus и Control Center
+# Cyber Nexus и Control Center
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 В `0.6.0-alpha.1` прежний `CyberTerminalShell` становится вложенным operation channel нового верхнего интерфейса `CyberNexusShell`.
 
-<p align="center">
-  <img src="../assets/screenshots/nexus-control-fabric.svg" alt="WinState Nexus Control Fabric" width="96%" />
-</p>
+![WinState Nexus Control Fabric](../assets/screenshots/nexus-control-fabric.svg)
 
 ## Верхний уровень
 

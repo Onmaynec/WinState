@@ -1,4 +1,6 @@
-# 📦 WinGet Packages и Windows Optional Features
+# WinGet Packages и Windows Optional Features
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 WinState `0.7.0-alpha.1` добавляет два production providers поверх общего `WinState.Apply`:
 
@@ -15,7 +17,7 @@ Profile → Discovery → Diff → Unified graph → Policy gates
         → Resume / reboot pending / cross-provider rollback
 ```
 
-## 📝 Формат профиля
+## Формат профиля
 
 ```yaml
 schemaVersion: 1
@@ -41,7 +43,7 @@ features:
     includeParents: true
 ```
 
-## 📦 WinGet Provider
+## WinGet Provider
 
 Provider ID:
 
@@ -88,7 +90,7 @@ Uninstall → no guaranteed rollback
 
 WinGet запускается через `ProcessStartInfo.ArgumentList`, без shell-конкатенации аргументов. Используются exact ID, silent mode, source/package agreements и disabled interactivity.
 
-## 🧩 Windows Features Provider
+## Windows Features Provider
 
 Provider ID:
 
@@ -129,7 +131,7 @@ dism.exe /Online /Disable-Feature /FeatureName:<name> /NoRestart /Quiet /English
 - код `3010` фиксируется как success + reboot required;
 - WinState не перезагружает компьютер автоматически.
 
-## 🧠 Unified graph
+## Unified graph
 
 Environment, packages и features объединяются в одну транзакцию:
 
@@ -150,7 +152,7 @@ feature actions ─────┘
 [HIGH]   packages.winget   Update    Microsoft.PowerShell (irreversible)
 ```
 
-## 🖥️ Package & Feature Forge
+## Package & Feature Forge
 
 Интерактивный frontend `CyberForgeShell` добавляет каналы:
 
@@ -171,7 +173,7 @@ Forge показывает:
 - administrator/reboot/irreversible gates;
 - настоящий execution trace после verification.
 
-## 🧪 Тестирование
+## Тестирование
 
 Unit-тесты не изменяют Windows. Providers получают интерфейсы:
 
@@ -192,7 +194,7 @@ IWindowsFeatureClient
 
 Windows CI дополнительно проверяет наличие `winget` и чтение DISM inventory, но не устанавливает packages и не включает features на runner.
 
-## ⚠️ Ограничения alpha
+## Ограничения alpha
 
 - парсер `winget list` опирается на табличные колонки и требует современный App Installer;
 - package upgrade/uninstall не имеют гарантированного rollback;

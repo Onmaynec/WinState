@@ -1,8 +1,10 @@
-# 🖥️ WinState Terminal UI
+# WinState Terminal UI
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 ## Текущий frontend
 
-Начиная с `0.5.0-alpha.1`, основной интерактивный интерфейс — **Cyber Control Center**.
+В версии 1.2.0 основной интерфейс открывает **Forge Control Fabric** (`CyberForgeShell`), откуда доступен Cyber Nexus и вложенный Cyber Control Center.
 
 Полное руководство: [`CYBER_CONTROL_CENTER.md`](CYBER_CONTROL_CENTER.md).
 
@@ -45,7 +47,7 @@ Terminal-проект не должен:
 - обходить `WinStateApplication`;
 - объявлять успех до получения verification result.
 
-## Cyber channels
+## Каналы Cyber Control Center
 
 ```text
 [01] CONTROL NODE
@@ -91,7 +93,7 @@ Demo mode:
 - не ожидает ввода;
 - отключает искусственные задержки;
 - не выполняет apply/rollback;
-- рендерит Control Node snapshot;
+- рендерит Forge Control Fabric с демонстрационными данными;
 - используется CI на Ubuntu и Windows.
 
 CLI-команды `doctor`, `validate`, `environment`, `config` и `storage` остаются отдельным automation frontend и не зависят от интерактивного rendering.

@@ -1,41 +1,109 @@
-<p align="center">
-</p>
+# WinState
 
-<p align="center">
-  <strong>Безопасное управление конфигурацией Windows и рабочим окружением как кодом.</strong>
-</p>
+![WinState](assets/winstate-logo.webp)
 
-<p align="center">
-  <a href="docs/WORKSPACE_CONTROL.md">🧰 Workspace Control</a> ·
-  <a href="docs/CAPTURE_DRIFT.md">📸 Снимки и отклонения</a> ·
-  <a href="docs/SYSTEM_CONTROL.md">🪟 Системное управление</a> ·
-  <a href="docs/PACKAGES_FEATURES.md">📦 Пакеты и компоненты</a> ·
-  <a href="docs/APPLY_ENGINE.md">🧠 Движок применения</a> ·
-  <a href="docs/AUTO_UPDATE.md">📡 Обновление и recovery</a> ·
-  <a href="docs/MIGRATION_POLICY.md">🔄 Совместимость</a> ·
-  <a href="docs/SECURITY.md">🛡️ Безопасность</a>
-</p>
+**v1.2.0 — Profile Engine 2.0** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
----
+WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
-## WinState `1.2.0` — Profile Engine 2.0
+> WinState не является полной резервной копией Windows. Перед применением всегда изучайте план, используйте доверенные профили и не передавайте секреты через обычные переменные, файлы и журналы.
 
-Единый YAML-профиль схемы 2: условные модули и overlays, шаблоны, Workspace и проверяемый lock-файл. Профили схемы 1 и отдельные JSON Workspace manifests продолжают работать.
+## Что работает
+
+- Единый YAML-профиль v2: наследование, подключаемые модули, условные секции, overlays, шаблоны, внешние ссылки на секреты и проверяемый lock-файл.
+- Пользовательские и системные переменные окружения, отдельные элементы PATH.
+- Управление пакетами WinGet и компонентами Windows через DISM.
+- Разрешённые разделы реестра, службы, автозагрузка и задачи планировщика.
+- Workspace Control: настройки Git, модули PowerShell, управляемые файлы и каталоги.
+- Снимки состояния (Capture) и поиск расхождений (Drift) без изменения системы.
+- Единый граф действий, независимые разрешения на опасные операции, проверка результата и транзакционный откат.
+- Восстановление прерванных транзакций, журнал с SHA-256 и межпроцессная блокировка.
+- Интерактивная терминальная панель Forge и CLI для автоматизации.
+- Локальная диагностика, SQLite, JSON/Markdown-отчёты и безопасный механизм обновления.
+
+## Быстрый запуск на Windows
+
+Готовые ZIP-архивы для Windows 10/11 доступны в [GitHub Releases](https://github.com/Onmaynec/WinState/releases/latest). Для запуска релизной сборки .NET SDK не требуется.
+
+1. Скачайте архив для своей архитектуры: `win-x64` или `win-arm64`.
+2. Сравните SHA-256 архива с опубликованным `.sha256` или `SHA256SUMS`.
+3. Распакуйте архив в отдельный каталог. Откройте PowerShell в этом каталоге.
 
 ```powershell
-winstate profile inspect samples/profile-engine-v2/workstation.yaml
-winstate profile lock samples/profile-engine-v2/workstation.yaml
-winstate profile verify-lock samples/profile-engine-v2/workstation.yaml
-winstate profile plan samples/profile-engine-v2/workstation.yaml
-# После проверки плана и с изолированным Git config:
-winstate profile apply samples/profile-engine-v2/workstation.yaml --yes
+.\winstate.exe --version
+.\winstate.exe doctor
+.\winstate.exe
 ```
 
-[Формат, приоритеты, ограничения и миграция](docs/releases/v1.2.0.md).
+Запускайте приложение с обычными правами. Повышение прав необходимо только для конкретных машинных операций, которые отмечены в плане.
 
-## Transaction Engine 2.0 (`1.1.0`)
+### Запуск из исходного кода
 
-Версия 1.1.0 объединяет Workspace, Environment и Unified Apply: durable checkpoints, SHA-256, блокировка и восстановление по transaction ID. Версия 1.0.0 добавила Workspace Control: Git configuration, PowerShell modules, управляемые файлы и каталоги, постоянный ownership ledger, JSON/Markdown reports и rollback. Также добавлено безопасное восстановление установки из updater backup.
+Требуются Git и .NET 8 SDK. На Ubuntu можно собирать проект, запускать тесты и работать с поддерживаемыми кроссплатформенными сценариями; системные провайдеры Windows требуют Windows.
+
+```powershell
+git clone https://github.com/Onmaynec/WinState.git
+cd WinState
+dotnet restore
+dotnet build -c Release
+dotnet test -c Release
+dotnet run --project src/WinState.Cli -- --help
+```
+
+Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Profile Engine 2.0 — v1.2.0
+
+Один профиль описывает все поддерживаемые провайдеры. Профили YAML схемы 1 и отдельные JSON-манифесты Workspace v1 остаются совместимыми.
+
+```yaml
+schemaVersion: 2
+metadata:
+  name: Developer workstation
+variables:
+  edition: developer
+workspace:
+  directories:
+    - path: .sandbox
+  files:
+    - path: .sandbox/welcome.txt
+      content: "{{edition}} workstation"
+```
+
+Сохраните пример как `profile.yaml`. Выполните проверку, создайте lock и изучите план:
+
+```powershell
+winstate profile inspect profile.yaml
+winstate profile lock profile.yaml
+winstate profile verify-lock profile.yaml
+winstate profile plan profile.yaml
+```
+
+Только после проверки плана:
+
+```powershell
+winstate profile apply profile.yaml --yes
+```
+
+Lock фиксирует SHA-256 выбранных YAML-файлов и ресурсов, порядок слоёв, целевую платформу и публичные входы. Он не является цифровой подписью. Ссылки на секреты проверяют наличие переменных окружения, но не подставляют их значения в ресурсы.
+
+Полный пример: [samples/profile-engine-v2](samples/profile-engine-v2). Для примеров, изменяющих Git, сначала настройте отдельный тестовый Git config.
+
+[Формат, синтаксис, приоритеты, lock и миграция](docs/releases/v1.2.0.md).
+
+## Transaction Engine 2.0 — v1.1.0
+
+Все новые операции Workspace, Environment и Unified Apply используют общий транзакционный движок.
+
+```text
+Профиль → проверка → обнаружение состояния → план → разрешения
+        → контрольная точка перед действием → применение → проверка
+        → журнал → восстановление / продолжение / откат
+```
+
+Журнал схемы 2 хранится по пути `<WINSTATE_HOME>/backups/transactions/<id>/transaction.json`. Для каждого обратимого действия создаётся контрольная точка, проверяется SHA-256, а намерение фиксируется до изменения ресурса. Один writer на каталог WinState препятствует конфликтующим транзакциям.
+
+### Восстановление после сбоя
 
 ```powershell
 winstate transaction list
@@ -43,200 +111,144 @@ winstate transaction inspect <id>
 winstate transaction recover <id>
 winstate transaction resume <id> --yes
 winstate transaction rollback <id> --yes
-winstate transaction acknowledge <id> --yes
 ```
 
-[Как устроено восстановление и его ограничения](docs/releases/v1.1.0.md).
+`recover` сверяет фактическое состояние, а не повторяет изменение. Если результат не подтверждён, выполните откат вместо слепого повторения. Необратимые операции и частичный откат явно отражаются в журнале.
 
-```text
-workspace.json → validate → plan → ownership gates
-               → checkpoint → apply → report → rollback
-```
+После ручной проверки, восстановления системы при необходимости и остановки внешних процессов доступно `winstate transaction acknowledge <id> --yes`. Команда закрывает журнал без изменения ресурсов, не объявляет применение успешным и не разрешает откат этой или более ранних транзакций.
 
-## Быстрый старт
+[Руководство по движку транзакций](docs/releases/v1.1.0.md).
 
-Требуется Windows 10/11 и .NET 8 SDK при запуске из исходников. Релизные Windows ZIP являются self-contained.
+## Workspace Control — рабочее окружение
+
+Workspace управляет глобальными настройками Git, модулями PowerShell в области `CurrentUser`, файлами UTF-8 и каталогами. Он принимает отдельный JSON-манифест или секцию Workspace в YAML v2.
 
 ```powershell
-git clone https://github.com/Onmaynec/WinState.git
-cd WinState
-
-dotnet restore
-dotnet build -c Release
-dotnet test -c Release
-
-dotnet run --project src/WinState.Cli -- --help
+winstate workspace validate .\workspace.json
+winstate workspace plan .\workspace.json --report .\reports
+winstate workspace apply .\workspace.json --yes --report .\reports
+winstate workspace status
 ```
 
-## Workspace Control
+Установка модулей и удаления требуют независимых разрешений `--allow-modules` и `--allow-delete`. Необратимые операции в общем движке требуют также `--allow-irreversible`. WinState не удаляет чужие ресурсы, непустые каталоги или модули PowerShell автоматически.
 
-Безопасный пример находится в [`samples/workspace-control/developer-workspace.json`](samples/workspace-control/developer-workspace.json).
+JSON и Markdown-отчёты записываются в указанный каталог или, по умолчанию, в `<WINSTATE_HOME>/reports/workspace`.
+
+Для новых транзакций используйте `winstate transaction rollback <id> --yes`, для старых журналов сохраняется `winstate workspace rollback .\transaction.json --yes`.
+
+[Пример манифеста](samples/workspace-control/developer-workspace.json) · [Инструкция и правила владения ресурсами](docs/WORKSPACE_CONTROL.md).
+
+## Провайдеры Windows
+
+| Провайдер | Управляемые ресурсы |
+|---|---|
+| `environment` | User/Machine environment, PATH |
+| `packages.winget` | Установка, обновление и удаление пакетов |
+| `windows.features` | Включение и отключение Optional Features (DISM) |
+| `windows.system` | Разрешённые Registry, Services, Startup и Scheduled Tasks |
+| `workspace` | Settings Git, PowerShell modules, управляемые файлы и каталоги |
+
+WinGet использует точный ID пакета. Новая установка может быть обратимой; обновление и удаление пакета не обещают восстановление прежней версии. DISM запускается с `/NoRestart`, а повышенные права и необратимость требуют отдельного разрешения.
+
+[Переменные окружения](docs/ENVIRONMENT_PROVIDER.md) · [Пакеты и компоненты](docs/PACKAGES_FEATURES.md) · [Системное управление](docs/SYSTEM_CONTROL.md).
+
+## Capture и Drift — снимки и отклонения
 
 ```powershell
-.\winstate.exe workspace validate .\workspace.json
-.\winstate.exe workspace plan .\workspace.json --report .\reports
-.\winstate.exe workspace apply .\workspace.json --yes --report .\reports
-.\winstate.exe workspace status
+winstate capture .\profiles\current.yaml "Текущий компьютер"
+winstate drift .\profiles\current.yaml .\reports\drift.json
 ```
 
-Manifest может описывать:
+Capture экспортирует environment, PATH, надёжно распознанные WinGet-пакеты и включённые Optional Features. Переменные, похожие на секреты, исключаются. Drift строит план в режиме чтения и не применяет настройки.
 
-- глобальные Git settings;
-- PowerShell modules в scope `CurrentUser`;
-- UTF-8 files из `content` или `source`;
-- управляемые каталоги;
-- состояния `present` и `absent`.
-
-Установка modules и удаления имеют независимые gates:
-
-```powershell
-.\winstate.exe workspace apply .\workspace.json --yes --allow-modules
-.\winstate.exe workspace apply .\workspace.json --yes --allow-delete
-```
-
-WinState удаляет только ресурсы из собственного ownership ledger. Чужие файлы, каталоги и Git settings блокируются на стадии plan. Непустые каталоги и PowerShell modules автоматически не удаляются.
-
-Подробнее: [`docs/WORKSPACE_CONTROL.md`](docs/WORKSPACE_CONTROL.md).
-
-## Откат Workspace
-
-Transaction manifest сохраняет подготовленное исходное состояние до каждого изменения и результат после проверки:
-
-```text
-<WINSTATE_HOME>/backups/transactions/<transaction-id>/transaction.json
-```
-
-```powershell
-.\winstate.exe workspace rollback .\transaction.json --yes
-```
-
-При ошибке или отмене apply обратимые начатые действия откатываются в обратном порядке. Необратимые действия и неудачные откаты явно отмечаются как частичное восстановление. Для заменяемых файлов сохраняются backups, а Git config возвращается к исходному значению.
-
-## JSON и Markdown reports
-
-`workspace plan` и `workspace apply` создают два отчёта:
-
-```text
-<WINSTATE_HOME>/reports/workspace/*.json
-<WINSTATE_HOME>/reports/workspace/*.md
-```
-
-JSON предназначен для CI и автоматизации, Markdown — для ревью человеком. Каталог можно переопределить через `--report`.
-
-## Восстановление updater backup
-
-```powershell
-.\winstate.exe update restore <backup-directory> --yes
-```
-
-Перед восстановлением создаётся safety backup текущей установки. Пользовательские каталоги `.winstate`, `profiles` и `logs` не перезаписываются release payload.
-
-Для безопасной проверки без запуска restore:
-
-```powershell
-.\winstate.exe update prepare-restore <backup-directory> --install <directory>
-```
-
-## Создание снимка и Drift
-
-```powershell
-.\winstate.exe capture .\profiles\my-pc.yaml "Мой компьютер"
-.\winstate.exe drift .\profiles\my-pc.yaml .\reports\drift.json
-```
-
-Capture экспортирует environment, PATH, надёжно распознанные WinGet packages и включённые Optional Features. Секретоподобные переменные исключаются. Drift выполняет только discovery и plan.
-
-| Код | Результат |
+| Код возврата Drift | Значение |
 |---:|---|
-| `0` | отклонений нет |
-| `10` | отклонения обнаружены |
-| `3` | профиль невалиден |
-| `6` | провайдер недоступен |
+| 0 | Отклонений нет |
+| 10 | Найдены отклонения |
+| 3 | Невалидный профиль |
+| 6 | Провайдер недоступен |
 
-Подробнее: [`docs/CAPTURE_DRIFT.md`](docs/CAPTURE_DRIFT.md).
+[Формат снимка, отчёты и автоматизация](docs/CAPTURE_DRIFT.md).
 
-## Провайдеры
+## Forge — терминальный интерфейс
 
-```text
-environment          → User/Machine variables и PATH
-packages.winget      → install / upgrade / uninstall
-windows.features     → DISM enable / disable
-windows.system       → Registry / Services / Startup / Scheduled Tasks
-git.config           → global Git configuration
-powershell.modules   → CurrentUser Install-Module
-files.managed        → files и directories с ownership/backup
-```
+![Концепция панели Forge](assets/screenshots/package-feature-forge.svg)
 
-## Основные команды
+Это иллюстрация интерфейса, а не снимок реального запуска. Панель Forge показывает доступность провайдеров, план, группы рисков и фактические результаты операций. Применение выполняется только через движок и не обходит подтверждения.
 
 ```powershell
-.\winstate.exe --version
-.\winstate.exe doctor
-.\winstate.exe validate .\profiles\workstation.yaml
-.\winstate.exe capture .\profiles\current.yaml "Текущий компьютер"
-.\winstate.exe drift .\profiles\current.yaml .\reports\drift.json
-.\winstate.exe workspace plan .\workspace.json
-.\winstate.exe workspace apply .\workspace.json --yes
-.\winstate.exe environment plan .\profiles\workstation.yaml
-.\winstate.exe environment apply .\profiles\workstation.yaml --yes
+winstate ui
+winstate ui --demo
 ```
+
+Demo mode не выполняет apply/rollback и предназначен для проверки отображения.
+
+[Руководство по интерфейсу](docs/TERMINAL_UI.md) · [Cyber Nexus и Control Center](docs/CYBER_CONTROL_CENTER.md).
+
+## Обновление и резервные копии
+
+Перед обновлением сохраните каталог `WINSTATE_HOME`, пользовательские профили и журналы. Механизм обновления проверяет SHA-256 и marker релизного пакета, не перезаписывает checkout исходников и сохраняет пользовательские каталоги `.winstate`, `profiles` и `logs`.
+
+Восстановление установки из updater backup:
+
+```powershell
+winstate update prepare-restore <backup-directory> --install <directory>
+winstate update restore <backup-directory> --yes
+```
+
+Перед восстановлением создаётся отдельная резервная копия текущей установки. Миграции данных выполняются вперёд; неизвестная версия схемы блокирует изменение.
+
+[Обновление и recovery](docs/AUTO_UPDATE.md) · [Совместимость и миграции](docs/MIGRATION_POLICY.md).
 
 ## Безопасность
 
-- plan всегда строится до применения;
-- apply/rollback требуют явного подтверждения;
-- ownership запрещает удаление чужих ресурсов;
-- module install и deletion имеют отдельные gates;
-- backups создаются до замены или удаления файлов;
-- state files и reports записываются атомарно;
-- более новая неизвестная persisted schema блокирует mutation;
-- Machine/admin actions требуют отдельного разрешения;
-- DISM запускается с `/NoRestart`;
-- Registry ограничен `HKCU\Software` и `HKLM\SOFTWARE`;
-- Capture не экспортирует секретоподобные переменные;
-- Drift не применяет изменения;
-- updater проверяет SHA-256 и release marker.
+- План перед изменением и проверка результата после каждого действия.
+- Явное подтверждение apply и rollback; отдельные разрешения для машинных, критических, необратимых операций, модулей и удалений.
+- Контрольная точка непосредственно перед обратимой мутацией, журнал намерений и проверка целостности.
+- Реестр ограничен `HKCU\Software` и `HKLM\SOFTWARE`.
+- Неизвестные пакеты и чужие Workspace-ресурсы не удаляются массово.
+- Нет скрытого повышения привилегий или автоматической перезагрузки.
+- Lock, checksum и backups не заменяют доверие к исходному профилю, цифровую подпись и полноценное резервное копирование.
 
-## Совместимость
+Транзакционные журналы могут содержать конфигурацию и содержимое управляемых файлов. Не публикуйте их и не помещайте в обычные ресурсы секреты.
 
-Версия 1.0 фиксирует правила миграции ownership, transaction manifests, SQLite и release marker. Downgrade persisted schema автоматически не выполняется.
+[Модель безопасности](docs/SECURITY.md) · [Сообщение об уязвимости](SECURITY.md).
 
-Подробнее: [`docs/MIGRATION_POLICY.md`](docs/MIGRATION_POLICY.md).
+## Тестирование и релизы
 
-## CI и релизы
-
-GitHub Actions проверяет Ubuntu и Windows:
-
-```text
-restore → build → tests → CLI/version → profile samples → Forge demo
-        → Workspace validate/plan/apply/idempotency/rollback
-        → updater recovery → Capture/Drift → Environment rollback
-        → self-contained package smoke
+```powershell
+dotnet restore
+dotnet build -c Release
+dotnet test -c Release
 ```
 
-После успешного CI ветки main release workflow публикует новый тег версии и GitHub Release (Latest). Повторная сборка уже опубликованной версии не изменяет релиз. Ручной запуск также поддерживает существующий тег.
+CI проверяет Windows и Ubuntu: восстановление NuGet-зависимостей, аудит, сборку, unit-тесты, CLI, Profile Engine, Forge demo, Workspace и rollback, диагностику и SQLite. Системные проверки Capture, Drift, Environment и проверка Windows-пакета выполняются на Windows.
+
+Релизные ZIP-файлы:
 
 ```text
 WinState-1.2.0-win-x64.zip
 WinState-1.2.0-win-arm64.zip
-индивидуальные .sha256
-SHA256SUMS
+Индивидуальные .sha256 и SHA256SUMS
 ```
 
-Release pipeline поддерживает Authenticode через защищённые signing secrets. Поле `authenticodeSigned` в `winstate.release.json` честно отражает фактический статус подписи каждого package.
+Публикация новых версий автоматизирована; уже опубликованная версия не изменяется при повторной сборке. Подпись Authenticode зависит от настроенного сертификата; поле `authenticodeSigned` в marker отражает фактический статус, а не заявляет подпись для всех пакетов.
 
-## Ограничения
+## Документация
 
-- PowerShell modules устанавливаются из настроенного repository и автоматически не удаляются;
-- Workspace files поддерживают UTF-8;
-- ownership не присваивается существующим ресурсам по предположению — только после успешного apply;
-- WinGet inventory не всегда сообщает scope установки;
-- WinState не заменяет полноценное резервное копирование Windows.
+- [Содержание документации](docs/README.md)
+- [Архитектура](docs/ARCHITECTURE.md)
+- [Дорожная карта](ROADMAP.md)
+- [История изменений](CHANGELOG.md)
+- [Участие в разработке](CONTRIBUTING.md)
+- [Модель безопасности](docs/SECURITY.md)
 
-## Дальнейшее развитие
+## Техническая основа
 
-См. [дорожную карту](ROADMAP.md).
+C# 12, .NET 8, YamlDotNet, Spectre.Console, SQLite, Windows API, WinGet, DISM и Git. Доменная модель, провайдеры, оркестрация, хранилище, терминальный интерфейс и обновление разделены на отдельные проекты.
+
+Ограничения текущей версии: файлы Workspace работают с UTF-8; WinGet inventory не всегда сообщает scope; PowerShell-модули автоматически не удаляются; ссылки на секреты не материализуются в ресурсах. Capture пока не экспортирует все ресурсы Workspace и Windows System Control. Распределённое управление относится к дальнейшему развитию.
 
 ## Лицензия
 
-MIT License — см. [`LICENSE`](LICENSE).
+MIT — [LICENSE](LICENSE).

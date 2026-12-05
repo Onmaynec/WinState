@@ -1,6 +1,8 @@
-# 🏗️ Архитектура WinState
+# Архитектура WinState
 
-> Текущий статус: **`1.1.0` — Transaction Engine 2.0, Workspace Control, Capture/Drift и восстановление**.
+[Документация](README.md) · [Главная страница](../README.md)
+
+> Текущая версия: **v1.2.0 — Profile Engine 2.0**. Единый граф YAML v2 работает поверх Transaction Engine 2.0, введённого в 1.1.0.
 
 ## Общий pipeline
 
@@ -15,7 +17,7 @@ WinState.Apply
     ├─ merge execution graph
     ├─ dependency validation/sort
     ├─ risk/admin/irreversible policy gates
-    ├─ checkpoint barrier
+    ├─ checkpoint + журнал перед каждым обратимым действием
     ├─ apply + verify
     ├─ persisted manifest / resume
     └─ cross-provider rollback
@@ -30,6 +32,7 @@ environment        → Windows environment variables и PATH
 packages.winget    → winget.exe package lifecycle
 windows.features   → dism.exe Optional Features
 windows.system     → Registry, Services, Startup, Scheduled Tasks
+workspace          → Git, PowerShell modules, управляемые файлы и каталоги
 ```
 
 Update pipeline отделён от system apply:
@@ -53,7 +56,7 @@ Forge/Nexus → WinState.Update → GitHub Releases
 | `WinState.Storage` | SQLite migrations и transaction history | UI и provider implementation |
 | `WinState.Providers.Environment` | variables и PATH | common orchestration |
 | `WinState.Providers.Packages` | WinGet discovery/apply/verify/rollback boundary | UI и transaction engine |
-| `WinState.Providers.Features` | DISM discovery/enable/disable/verify/rollback | UI и transaction engine |
+| `WinState.Providers.Features` | DISM, Registry, Services, Startup, Scheduled Tasks | UI и transaction engine |
 | `WinState.App` | composition root, adapters и workflows | terminal rendering |
 | `WinState.Terminal` | Forge/Nexus/Cyber UI, prompts и traces | Windows API и raw SQL |
 | `WinState.Cli` | entry point, flags и automation output | provider implementation |
@@ -102,6 +105,7 @@ EnvironmentApplyExecutor     → EnvironmentStateProvider
 WingetApplyExecutor          → WingetPackageProvider
 WindowsFeatureApplyExecutor  → WindowsFeatureProvider
 WindowsSystemApplyExecutor   → WindowsSystemProvider
+WorkspaceExecutor            → WorkspaceControlWorkflow
 ```
 
 Системный доступ дополнительно скрыт за тестируемыми interfaces:
@@ -116,15 +120,16 @@ Production implementations вызывают Windows API/CLI. Unit-тесты и�
 
 ## Profile composition
 
-`ProfileEngine` объединяет sections из `extends` и `includes`:
+`ProfileEngine` использует общий снимок исходного графа. В схеме 2 слои объединяются в порядке extends → includes → выбранные modules → локальные ресурсы → выбранные overlays.
 
 ```text
 environment → dictionary/path merge
 packages    → overlay by source + package ID
 features    → overlay by feature name
+workspace   → overlay по идентификатору ресурса
 ```
 
-После variable resolution данные преобразуются в immutable domain records и проходят `ProfileValidator`.
+После разрешения переменных данные преобразуются в доменную модель и проходят `ProfileValidator`. Lock фиксирует публичные входы и SHA-256 исходных файлов. Подробнее: [Profile Engine 2.0](releases/v1.2.0.md).
 
 ## WinGet boundary
 
@@ -172,18 +177,15 @@ Checkpoint сохраняет исходное Enabled/Disabled state. Rollback 
 
 Provider-specific порядок выражается dependencies, а не скрытым поведением UI.
 
-## Checkpoint barrier
+## Контрольные точки и журнал
 
 ```text
-Prepare environment action
-Prepare WinGet install action
-Prepare Optional Feature action
-Persist transaction.json
-================================ no mutation above this line
-Apply first action
+ValidateBeforeApply → PrepareRollback → SHA-256 + flush
+→ записать Running в transaction.json → Apply → Verify
+→ сохранить результат → следующее действие
 ```
 
-Отсутствующий checkpoint обратимого action блокирует всю транзакцию. Необратимое действие допускается только после отдельного policy authorization.
+Начиная с 1.1.0 контрольная точка создаётся непосредственно перед каждым обратимым действием. Если её не удалось создать, действие не выполняется; уже начатые обратимые операции подлежат откату. Необратимые операции требуют отдельного разрешения.
 
 ## Persisted transaction
 
@@ -196,7 +198,7 @@ Apply first action
     └── windows.features/
 ```
 
-Manifest сохраняет Running до вызова провайдера и фиксирует результаты apply, verification и rollback через атомарную замену. Resume блокируется, если последнее состояние действия неопределённое: требуется rollback и новый plan.
+Manifest сохраняет Running до вызова провайдера и фиксирует результаты apply, verification и rollback через атомарную замену. Если состояние действия неопределённое, resume блокируется. `transaction recover` сверяет реальное состояние; при неподтверждённом результате требуется rollback и новый plan.
 
 ## Forge frontend boundary
 
@@ -227,7 +229,7 @@ File manifest остаётся источником resume, а SQLite — дол
 ## Архитектурные инварианты
 
 1. **Plan before mutation.**
-2. **All reversible checkpoints before first apply.**
+2. **Контрольная точка и журнал до каждого обратимого действия.**
 3. **Verification before success.**
 4. **Irreversible operations are declared honestly.**
 5. **Policy gates live outside providers.**
@@ -243,12 +245,11 @@ File manifest остаётся источником resume, а SQLite — дол
 
 ## Workspace Control и Capture
 
-Workspace Control пока имеет собственный workflow в WinState.App:
-JSON manifest → plan → ownership gates → checkpoint → apply → verification → report → rollback.
+Workspace Control имеет workflow в WinState.App: JSON v1 или YAML v2 → plan → ownership gates → общий ApplyEngine → verification → report → rollback.
 Он управляет Git, PowerShell modules и UTF-8 файлами/каталогами. Транзакции записываются до мутации; ownership сохраняется после проверки результата.
 Capture экспортирует поддерживаемые ресурсы, Drift строит план в режиме чтения.
 
-Следующий этап — [Transaction Engine 2.0](../ROADMAP.md): переход к общей транзакционной модели, межпроцессным блокировкам и восстановлению после аварии.
+Общий журнал реализован в [Transaction Engine 2.0](releases/v1.1.0.md), а единый YAML-профиль — в [Profile Engine 2.0](releases/v1.2.0.md).
 
 ### Transaction Engine 2.0
 

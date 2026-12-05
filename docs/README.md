@@ -1,30 +1,59 @@
-# 📚 Документация WinState
+# Документация WinState
 
-- [📦 WinGet Packages и Windows Features](PACKAGES_FEATURES.md)
-- [🟢 Cyber Nexus / Control Center](CYBER_CONTROL_CENTER.md)
-- [🧠 Unified Apply Engine](APPLY_ENGINE.md)
-- [📡 Автоматическое обновление](AUTO_UPDATE.md)
-- [🖥️ Terminal UI contracts](TERMINAL_UI.md)
-- [🧩 Profile Engine](PROFILE_ENGINE.md)
-- [🌿 Environment Provider](ENVIRONMENT_PROVIDER.md)
-- [🏗️ Архитектура](ARCHITECTURE.md)
-- [⚙️ Конфигурация](CONFIGURATION.md)
-- [🗄️ SQLite-хранилище](STORAGE.md)
-- [📝 Формат профиля](PROFILE_FORMAT.md)
-- [🔌 Провайдеры](PROVIDERS.md)
-- [🛡️ Безопасность](SECURITY.md)
-- [Workspace Control](WORKSPACE_CONTROL.md)
-- [Capture и Drift](CAPTURE_DRIFT.md)
-- [Миграции](MIGRATION_POLICY.md)
-- [Дорожная карта](../ROADMAP.md)
-- [План реализации](IMPLEMENTATION_PLAN.md)
+![WinState](../assets/winstate-logo.webp)
 
-Текущий этап: `1.1.0` — Transaction Engine 2.0, единые журналы и восстановление:
+**v1.2.0 — Profile Engine 2.0** · справочник пользователя и разработчика.
 
-```text
-environment + packages.winget + windows.features + windows.system
-→ unified dependency graph → policy gates → checkpoints
-→ apply → verification → resume / rollback / reboot pending
-```
+[Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
-WinGet upgrade/uninstall честно помечаются irreversible. Optional Features используют DISM с `/NoRestart`, сохраняют исходное состояние и требуют administrator policy.
+Начните с диагностики и проверки YAML-профиля. Изучите план до применения, а для восстановления используйте журнал транзакций.
+
+## Начало работы
+
+| Руководство | Содержание |
+|---|---|
+| [Быстрый запуск](../README.md#быстрый-запуск-на-windows) | Готовые пакеты, сборка из кода, диагностика |
+| [Формат профиля](PROFILE_FORMAT.md) | YAML, metadata, настройки, переменные и ресурсы |
+| [Profile Engine](PROFILE_ENGINE.md) | Наследование, разрешение переменных и нормализация |
+| [Profile Engine 2.0](releases/v1.2.0.md) | Модули, overlays, Workspace, lock и secret refs |
+| [Конфигурация](CONFIGURATION.md) | Пути, режим работы и параметры WinState |
+
+## Управление ресурсами
+
+| Руководство | Содержание |
+|---|---|
+| [Environment Provider](ENVIRONMENT_PROVIDER.md) | Переменные User/Machine и PATH |
+| [Пакеты и компоненты Windows](PACKAGES_FEATURES.md) | WinGet, DISM, ограничения отката |
+| [Windows System Control](SYSTEM_CONTROL.md) | Реестр, службы, автозагрузка и задачи |
+| [Workspace Control](WORKSPACE_CONTROL.md) | Git, модули PowerShell, файлы, каталоги и ownership |
+| [Capture и Drift](CAPTURE_DRIFT.md) | Снимки, проверка отклонений и отчётность |
+
+## Применение, восстановление и безопасность
+
+- [Unified Apply Engine](APPLY_ENGINE.md) — граф, политики риска, проверка и откат.
+- [Transaction Engine 2.0](releases/v1.1.0.md) — журнал, блокировки, recover, resume и rollback.
+- [SQLite-хранилище](STORAGE.md) — миграции и история операций.
+- [Автоматическое обновление](AUTO_UPDATE.md) — проверка пакетов и восстановление установки.
+- [Совместимость и миграции](MIGRATION_POLICY.md) — версии сохраняемых данных.
+- [Модель безопасности](SECURITY.md) — границы гарантий, секреты и разрешения.
+
+## Интерфейс и разработка
+
+- [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
+- [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — структура каналов и операции.
+- [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
+- [Контракты провайдеров](PROVIDERS.md) — реализация новых ресурсов.
+- [План реализации](IMPLEMENTATION_PLAN.md) — история этапов и дальнейшее развитие.
+- [Участие в разработке](../CONTRIBUTING.md) — требования к изменениям и тестам.
+
+## История релизов
+
+| Версия | Руководство |
+|---|---|
+| 1.2.0 | [Profile Engine 2.0](releases/v1.2.0.md) |
+| 1.1.0 | [Transaction Engine 2.0](releases/v1.1.0.md) |
+| 1.0.1 | [Стабильность и восстановление](releases/v1.0.1.md) |
+| 1.0.0 | [Workspace Control и Recovery](releases/v1.0.0.md) |
+| 0.9.0 | [Capture и Drift](releases/v0.9.0.md) |
+
+Полный список изменений находится в [CHANGELOG.md](../CHANGELOG.md).

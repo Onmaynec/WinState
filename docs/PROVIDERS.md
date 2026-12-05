@@ -1,4 +1,6 @@
-# 🔌 Контракты провайдеров
+# Контракты провайдеров
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 Провайдер — изолированный модуль, отвечающий за один класс ресурсов. UI, CLI и storage не должны содержать его системную реализацию.
 
@@ -29,24 +31,24 @@ PrepareRollbackAsync → ApplyAsync → VerifyAsync
 
 Каждое действие обязано содержать identity, operation, risk, explanation, dependencies, elevation/reboot flags и признак rollback support.
 
-## ✅ Environment Provider
+## Environment Provider
 
 Версия `0.4.0-alpha.1` содержит первый production-shaped provider:
 
 | Возможность | Статус |
 |---|---|
-| User/Machine variable discovery | ✅ |
-| PATH discovery | ✅ |
-| Deterministic plan | ✅ |
-| Variable create/modify | ✅ |
-| PATH add/remove/reorder | ✅ |
-| User/Machine risk policy | ✅ |
-| Checkpoint | ✅ |
-| Apply | ✅ |
-| Verification | ✅ |
-| Rollback | ✅ |
-| SQLite history | ✅ |
-| Windows CI vertical slice | ✅ |
+| User/Machine variable discovery | Да |
+| PATH discovery | Да |
+| Deterministic plan | Да |
+| Variable create/modify | Да |
+| PATH add/remove/reorder | Да |
+| User/Machine risk policy | Да |
+| Checkpoint | Да |
+| Apply | Да |
+| Verification | Да |
+| Rollback | Да |
+| SQLite history | Да |
+| Windows CI vertical slice | Да |
 
 Реализация находится в `src/WinState.Providers.Environment`. Системный доступ изолирован интерфейсом `IEnvironmentStore`; unit-тесты используют `InMemoryEnvironmentStore`.
 
@@ -70,11 +72,13 @@ PrepareRollbackAsync → ApplyAsync → VerifyAsync
 
 Новый provider не должен требовать изменения доменного ядра для обычных ресурсов и действий.
 
-## Roadmap провайдеров
+## Текущие провайдеры
 
-| Этап | Провайдеры |
+| Провайдер | Руководство |
 |---|---|
-| ✅ Vertical slice | Environment |
-| Apply Engine | общая cross-provider orchestration |
-| MVP | Packages/WinGet, Windows Features, Services, Registry, Git, PowerShell, Files |
-| После MVP | Terminal, WSL, Network, Firewall, Scheduled Tasks |
+| Environment | [Переменные и PATH](ENVIRONMENT_PROVIDER.md) |
+| WinGet, Windows Features | [Пакеты и компоненты](PACKAGES_FEATURES.md) |
+| Registry, Services, Startup, Scheduled Tasks | [Windows System Control](SYSTEM_CONTROL.md) |
+| Git, PowerShell, файлы и каталоги | [Workspace Control](WORKSPACE_CONTROL.md) |
+
+Дальнейшие провайдеры перечислены в [дорожной карте](../ROADMAP.md).

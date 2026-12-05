@@ -1,5 +1,7 @@
 # Windows System Control — WinState 0.8
 
+[Документация](README.md) · [Главная страница](../README.md)
+
 Версия `0.8.0-alpha.1` добавляет provider `windows.system` поверх Unified Apply Engine.
 
 Поддерживаются четыре типа ресурсов:

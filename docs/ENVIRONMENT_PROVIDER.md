@@ -1,11 +1,13 @@
-# 🌿 Environment Provider
+# Environment Provider
+
+[Документация](README.md) · [Главная страница](../README.md)
 
 `WinState 0.4.0-alpha.1` добавляет первый полностью рабочий системный provider. Он управляет только секцией `environment` профиля: пользовательскими и машинными переменными, а также отдельными элементами `PATH`.
 
 > [!IMPORTANT]
 > Provider работает с User/Machine environment только на Windows. Сначала всегда выполняйте `plan`. Машинная область требует повышенных прав и отдельного подтверждения.
 
-## 🔄 Жизненный цикл
+## Жизненный цикл
 
 ```text
 Profile Engine
@@ -27,7 +29,7 @@ Rollback on failure or explicit request
 
 WinState не считает успешный вызов API достаточным результатом. После каждого изменения provider повторно читает значение и проверяет соответствие профилю.
 
-## 🧭 Environment Center
+## Environment Center
 
 В интерактивном режиме откройте:
 
@@ -41,7 +43,7 @@ WinState Control Center
 
 Панель показывает risk level, scope, операцию, ресурс и объяснение каждого изменения. `Apply` недоступен до подтверждения плана. Для Machine scope появляется второе предупреждение.
 
-## 🧪 Безопасный пример
+## Безопасный пример
 
 Файл [`samples/environment-provider/user-sandbox.yaml`](../samples/environment-provider/user-sandbox.yaml) использует только User scope:
 
@@ -89,7 +91,7 @@ winstate environment rollback `
   --yes
 ```
 
-## 🧾 Поддерживаемый профиль
+## Поддерживаемый профиль
 
 ### Переменные
 
@@ -128,7 +130,7 @@ environment:
 
 Сравнение PATH выполняется без учёта регистра, с нормализацией `/` и `\`, кавычек и завершающего разделителя. Provider не перестраивает неизвестные элементы PATH и не удаляет их.
 
-## 🛡️ Safeguards
+## Safeguards
 
 ### User scope
 
@@ -153,7 +155,7 @@ winstate environment apply .\profiles\workstation.yaml `
   --allow-machine
 ```
 
-## 💾 Checkpoint
+## Checkpoint
 
 Для каждого действия создаётся отдельный JSON-файл с исходным значением. Рядом хранится `manifest.json`:
 
@@ -176,7 +178,7 @@ Manifest содержит:
 
 Для переменной checkpoint сохраняет факт существования и старое значение. Для PATH сохраняется полный список entries соответствующего scope.
 
-## 🗄️ SQLite history
+## SQLite history
 
 После apply или rollback WinState записывает:
 
@@ -186,7 +188,7 @@ Manifest содержит:
 
 Секретные значения в checkpoint и history не поддерживаются: секреты нельзя помещать в обычную environment-секцию профиля.
 
-## ⚙️ CLI
+## CLI
 
 ```text
 winstate environment status
@@ -200,7 +202,7 @@ winstate environment rollback <manifest|directory> --yes
 
 Автоматический rollback включён по умолчанию. Флаг `--no-auto-rollback` предназначен только для диагностики и оставляет checkpoint для ручного восстановления.
 
-## ✅ Проверки
+## Проверки
 
 Unit-тесты используют `InMemoryEnvironmentStore` и проверяют:
 
@@ -221,13 +223,12 @@ plan → apply → checkpoint → verify → rollback → assert clean state
 
 На Ubuntu CI проверяет сборку, unit-тесты и корректный Windows-only status без попытки системного изменения.
 
-## ⚠️ Ограничения 0.4
+## Ограничения и совместимость
 
 - нет удаления обычной переменной через profile state;
 - нет secrets adapter;
 - нет условий по версии Windows;
 - нет reboot/resume orchestration;
-- нет общего transaction engine для нескольких providers;
 - уже запущенные процессы не получают новые значения автоматически — provider отправляет системный broadcast, но приложение должно перечитать environment или быть перезапущено.
 
-Следующий этап — общий Apply Engine с транзакциями между несколькими providers, resume и согласованным rollback.
+Начиная с 1.1.0 новые операции Environment используют общий [Transaction Engine 2.0](releases/v1.1.0.md), а старые контрольные точки сохраняют поддерживаемый путь восстановления.
