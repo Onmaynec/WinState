@@ -287,6 +287,7 @@ public sealed class CyberNexusShell
             return;
         }
 
+        var fingerprint = PlanReviewFingerprint.ForProfile(report);
         ApplyEngineReport? execution = null;
         failure = null;
         await RunAnimatedAsync(
@@ -295,9 +296,10 @@ public sealed class CyberNexusShell
             {
                 try
                 {
-                    execution = await _application.ApplyUnifiedAsync(
+                    execution = await _application.ApplyReviewedUnifiedAsync(
                         profile,
                         null,
+                        fingerprint,
                         new ApplyEngineOptions
                         {
                             AutomaticRollback = true,
@@ -308,7 +310,6 @@ public sealed class CyberNexusShell
                             AllowWorkspaceModules = allowWorkspaceModules,
                             AllowReboot = false
                         },
-                        allowAdministrator,
                         cancellationToken);
                 }
                 catch (Exception exception) when (IsWorkflowException(exception))

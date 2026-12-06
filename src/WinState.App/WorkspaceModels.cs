@@ -74,6 +74,9 @@ public sealed record WorkspacePlanReport(
     string? JsonReportPath,
     string? MarkdownReportPath);
 
+/// <summary>План и отпечаток фактических действий для интерактивного подтверждения.</summary>
+public sealed record WorkspaceReviewReport(WorkspacePlanReport Plan, string? Fingerprint);
+
 public sealed record WorkspaceExecutionReport(
     string TransactionId,
     string ManifestPath,

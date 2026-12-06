@@ -2,6 +2,8 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
+> Это руководство описывает прежний интерфейс. Начиная с 1.3.0 основной интерфейс — [Forge 2.0](TERMINAL_UI.md); прежний открывается командой `winstate ui --legacy`.
+
 В `0.6.0-alpha.1` прежний `CyberTerminalShell` становится вложенным operation channel нового верхнего интерфейса `CyberNexusShell`.
 
 ![WinState Nexus Control Fabric](../assets/screenshots/nexus-control-fabric.svg)
@@ -145,7 +147,7 @@ UpdateService
 ## Demo mode
 
 ```powershell
-winstate ui --demo --home .\.ci-winstate
+winstate ui --legacy --demo --home .\.ci-winstate
 ```
 
 Demo mode:

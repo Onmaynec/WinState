@@ -113,17 +113,48 @@ public sealed class WorkspaceControlWorkflow
         return writeReports ? await WritePlanReportsAsync(plan, reportDirectory, cancellationToken) : plan;
     }
 
-    public async Task<WorkspaceExecutionReport> ApplyAsync(
+    public async Task<WorkspaceReviewReport> ReviewAsync(
+        string manifestPath, string? reportDirectory, CancellationToken cancellationToken,
+        ProfileLoadOptions? profileOptions = null)
+    {
+        var loaded = await LoadManifestAsync(manifestPath, cancellationToken, profileOptions);
+        var plan = await PlanLoadedAsync(loaded, reportDirectory, cancellationToken);
+        if (!plan.IsValid || !plan.IsSupported || plan.Actions.Any(action => action.Blocked))
+            return new WorkspaceReviewReport(plan, null);
+        var actions = await BuildActionsAsync(loaded, plan, cancellationToken);
+        return new WorkspaceReviewReport(plan, PlanReviewFingerprint.ForWorkspace(loaded.FullPath, plan.Name, actions));
+    }
+
+    public Task<WorkspaceExecutionReport> ApplyAsync(
         string manifestPath,
         bool allowPowerShellModules,
         bool allowDelete,
         string? reportDirectory,
         CancellationToken cancellationToken, ProfileLoadOptions? profileOptions = null)
+        => ApplyCoreAsync(manifestPath, allowPowerShellModules, allowDelete, reportDirectory,
+            cancellationToken, profileOptions, null);
+
+    public Task<WorkspaceExecutionReport> ApplyReviewedAsync(
+        string manifestPath, string reviewedFingerprint, bool allowPowerShellModules,
+        bool allowDelete, string? reportDirectory, CancellationToken cancellationToken,
+        ProfileLoadOptions? profileOptions = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reviewedFingerprint);
+        return ApplyCoreAsync(manifestPath, allowPowerShellModules, allowDelete, reportDirectory,
+            cancellationToken, profileOptions, reviewedFingerprint);
+    }
+
+    private async Task<WorkspaceExecutionReport> ApplyCoreAsync(
+        string manifestPath, bool allowPowerShellModules, bool allowDelete, string? reportDirectory,
+        CancellationToken cancellationToken, ProfileLoadOptions? profileOptions, string? reviewedFingerprint)
     {
         var loaded = await LoadManifestAsync(manifestPath, cancellationToken, profileOptions);
         var plan = await PlanLoadedAsync(loaded, reportDirectory, cancellationToken);
         EnsurePlanAllowed(plan, allowPowerShellModules, allowDelete);
         var actions = await BuildActionsAsync(loaded, plan, cancellationToken);
+        if (reviewedFingerprint is not null)
+            PlanReviewFingerprint.RequireMatch(reviewedFingerprint,
+                PlanReviewFingerprint.ForWorkspace(loaded.FullPath, plan.Name, actions));
 
         var execution = await CreateEngine().ExecuteAsync(new ApplyEngineRequest(
             plan.Name, loaded.Directory, Path.Combine(_homeDirectory, "backups"), actions,

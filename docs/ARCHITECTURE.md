@@ -2,7 +2,7 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
-> Текущая версия: **v1.2.0 — Profile Engine 2.0**. Единый граф YAML v2 работает поверх Transaction Engine 2.0, введённого в 1.1.0.
+> Текущая версия: **v1.3.0 — Forge 2.0**. Новый frontend использует единый граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
 
 ## Общий pipeline
 
@@ -202,17 +202,11 @@ Manifest сохраняет Running до вызова провайдера и ф
 
 ## Forge frontend boundary
 
-`CyberForgeShell` показывает:
+`ForgeShell` — основной frontend: обзор, профили, Workspace, Capture/Drift, транзакции, диагностика. Маршруты основаны на стабильных ключах, а внешние строки экранируются перед выводом Spectre.Console.
 
-- верхний Forge Control Fabric;
-- Package & Feature Forge;
-- provider support и inventory counters;
-- unified action/risk table;
-- admin/reboot/irreversible gates;
-- фактический execution trace;
-- переход в прежний Nexus Control Fabric.
+`WinStateApplication` и прикладные workflow строят планы. Для интерактивного применения `PlanReviewFingerprint` фиксирует граф входов профиля и фактические упорядоченные действия (для Workspace — путь, имя и действия с payload). Повторное планирование и проверка отпечатка выполняются до передачи действий движку; проверка фактического состояния самим движком сохраняется.
 
-Frontend не создаёт actions, backup payloads, DISM/WinGet commands или SQL. Он вызывает только `WinStateApplication`.
+Прежний Forge/Nexus остаётся доступен через `ui --legacy`, включая обновления. Frontend не создаёт actions, backup payloads, команды DISM/WinGet или SQL.
 
 ## Storage
 

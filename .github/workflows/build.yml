@@ -47,17 +47,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля packages/features не пройдена." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate samples/system-control/safe-workstation.yaml
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля System Control не пройдена." }
-      - name: Проверка Forge Control Fabric
+      - name: Проверка Forge 2.0
         shell: pwsh
         run: |
           $stateHome = Join-Path $PWD ".ci-winstate"
           $output = dotnet run --project src/WinState.Cli --configuration Release --no-build -- ui --demo --home $stateHome | Out-String
           if ($LASTEXITCODE -ne 0) { throw "Демонстрация Forge завершилась ошибкой." }
+          if ($output -notmatch "FORGE 2\.0") { throw "Новый Forge не отображён." }
           if ($output -notmatch "FORGE CONTROL FABRIC") { throw "Сигнатура Forge не отображена." }
           if ($output -notmatch "packages.winget") { throw "WinGet provider не отображён." }
           if ($output -notmatch "windows.features") { throw "Features provider не отображён." }
           if ($output -notmatch "windows.system") { throw "System Control provider не отображён." }
+          foreach ($section in @("overview", "profiles", "workspace", "drift", "transactions", "doctor")) {
+            if ($output -notmatch $section) { throw "Раздел Forge отсутствует: $section" }
+          }
+          if (Test-Path $stateHome) { throw "Forge demo создал состояние." }
           Write-Host $output
+          $legacy = dotnet run --project src/WinState.Cli --configuration Release --no-build -- ui --legacy --demo --home $stateHome | Out-String
+          if ($LASTEXITCODE -ne 0 -or $legacy -notmatch "FORGE CONTROL FABRIC") { throw "Прежняя панель недоступна." }
       - name: Состояние Environment Provider
         shell: pwsh
         run: |
