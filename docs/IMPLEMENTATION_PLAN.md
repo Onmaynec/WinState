@@ -109,3 +109,9 @@
 - signed provenance/SBOM для release assets;
 - remote fleet inventory и централизованные drift reports;
 - дополнительные Windows providers без ослабления ownership/risk gates.
+
+## Этап 16 — Capture & Drift (1.5.0)
+
+- Расширенный экспорт Windows Settings и проверка манифеста.
+- История соответствия всех объявленных ресурсов, сравнение, JSON-отчёты и Forge.
+- Без изменения форматов профиля/транзакций; история не хранит значения ресурсов.

@@ -12,6 +12,8 @@ public sealed record WindowsNetworkAdapter(string Id, string Name);
 public sealed record WindowsSettingsInventory(string ActivePowerScheme, IReadOnlyList<string> PowerSchemes,
     IReadOnlyList<WindowsNetworkAdapter> NetworkAdapters, IReadOnlyList<string> RegisteredFonts, string TerminalFragmentsDirectory);
 
+public sealed record WindowsSettingsCapture(IReadOnlyList<WindowsSetting> Settings, IReadOnlyList<string> Diagnostics);
+
 public interface IWindowsSettingsClient
 {
     bool IsSupported { get; }
@@ -20,6 +22,7 @@ public interface IWindowsSettingsClient
     Task<bool> IsPowerSchemeAvailableAsync(string id, CancellationToken token);
     Task WriteAsync(WindowsSetting setting, string? expected, string? desired, CancellationToken token);
     Task<WindowsSettingsInventory> GetInventoryAsync(CancellationToken token);
+    Task<WindowsSettingsCapture> CaptureAsync(CancellationToken token);
 }
 
 /// <summary>Целевой discovery, checkpoint и проверка результата для ограниченных Windows-настроек.</summary>
@@ -28,7 +31,7 @@ public sealed class WindowsSettingsProvider(IWindowsSettingsClient client) : ISt
     public string Id => WindowsSettingsProfile.ProviderId;
     public string DisplayName => "Windows Settings";
     public bool IsSupported => client.IsSupported;
-    public ProviderCapabilities Capabilities => ProviderCapabilities.Apply | ProviderCapabilities.Rollback |
+    public ProviderCapabilities Capabilities => ProviderCapabilities.Capture | ProviderCapabilities.Apply | ProviderCapabilities.Rollback |
         ProviderCapabilities.MayRequireAdministrator;
     private sealed record Checkpoint(WindowsSetting Setting, string Target, string? Before, string After);
 

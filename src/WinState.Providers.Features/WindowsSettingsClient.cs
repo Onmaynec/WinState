@@ -138,6 +138,78 @@ public sealed class WindowsSettingsClient : IWindowsSettingsClient
             GetFonts(), FragmentsDirectory);
     }
 
+    public async Task<WindowsSettingsCapture> CaptureAsync(CancellationToken token)
+    {
+        EnsureSupported();
+        var settings = new List<WindowsSetting>();
+        var diagnostics = new List<string>();
+        settings.Add(new(WindowsSettingsProfile.Power, "active", await GetActiveSchemeAsync(token)));
+        foreach (var name in GetFonts())
+            Add(new(WindowsSettingsProfile.Font, name, "present"));
+
+        // Один read-only запрос вместо запуска PowerShell для каждого адаптера. Loopback без GUID не управляется.
+        var output = await RunPowerShellAsync("""
+            $adapters = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid })
+            $interfaces = @(Get-NetIPInterface -PolicyStore ActiveStore)
+            $rows = @(foreach ($ip in $interfaces) {
+                $matches = @($adapters | Where-Object { $_.ifIndex -eq $ip.InterfaceIndex })
+                if ($matches.Count -ne 1) { continue }
+                $id = ([guid]$matches[0].InterfaceGuid).ToString('D')
+                if (@($adapters | Where-Object { ([guid]$_.InterfaceGuid).ToString('D') -eq $id }).Count -ne 1) { continue }
+                $family = [string]$ip.AddressFamily
+                $metric = if ($ip.AutomaticMetric -eq 'Enabled') { 'automatic' } elseif ($ip.AutomaticMetric -eq 'Disabled') { [string]$ip.InterfaceMetric } else { '' }
+                [pscustomobject]@{Id=$id;Family=$family;Metric=$metric}
+            })
+            ConvertTo-Json -InputObject $rows -Compress
+            """, token, netAdapter: true);
+        using (var json = JsonDocument.Parse(output))
+        {
+            var rows = json.RootElement.EnumerateArray().Select(row => new WindowsSetting(WindowsSettingsProfile.Network,
+                (row.GetProperty("Id").GetString() ?? "") + "/" + (row.GetProperty("Family").GetString() ?? ""),
+                row.GetProperty("Metric").GetString() ?? ""));
+            foreach (var group in rows.GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (group.Count() == 1) Add(group.Single());
+                else diagnostics.Add("Пропущен неоднозначный IP-интерфейс.");
+            }
+        }
+        RejectReparsePoints(FragmentsDirectory);
+        if (Directory.Exists(FragmentsDirectory))
+        {
+            foreach (var path in Directory.EnumerateFiles(FragmentsDirectory, "winstate-*.json").OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    var slug = Path.GetFileNameWithoutExtension(path)["winstate-".Length..];
+                    var raw = await ReadFragmentAsync(path, token);
+                    if (raw is null) throw new InvalidDataException("Фрагмент исчез.");
+                    using var json = JsonDocument.Parse(Convert.FromBase64String(raw));
+                    var profile = json.RootElement.GetProperty("profiles")[0];
+                    var shell = profile.GetProperty("commandline").GetString() == "%SystemRoot%\\System32\\cmd.exe" ? "cmd" : "powershell";
+                    var font = profile.GetProperty("font");
+                    var setting = new WindowsSetting(WindowsSettingsProfile.Terminal, slug, shell,
+                        font.GetProperty("face").GetString(), font.GetProperty("size").GetInt32());
+                    // Проверяем точное каноническое содержимое, не экспортируем чужие команды или произвольный JSON.
+                    if (WindowsSettingsProfile.DesiredValue(setting) != raw) throw new InvalidDataException("Неканонический фрагмент.");
+                    Add(setting);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or
+                    InvalidOperationException or JsonException or KeyNotFoundException or FormatException or ArgumentException or IndexOutOfRangeException)
+                {
+                    diagnostics.Add("Пропущен чужой, изменённый или недоступный Terminal-фрагмент.");
+                }
+            }
+        }
+        return new WindowsSettingsCapture(settings, diagnostics);
+
+        void Add(WindowsSetting setting)
+        {
+            try { WindowsSettingsProfile.Validate(setting); settings.Add(setting); }
+            catch (InvalidDataException) { diagnostics.Add("Пропущена неподдерживаемая настройка " + setting.Kind + "."); }
+        }
+    }
+
     private static string SystemExecutable(string name) => Path.Combine(Environment.SystemDirectory, name);
 
     private static async Task<string> GetActiveSchemeAsync(CancellationToken token)

@@ -247,6 +247,69 @@ jobs:
           Write-Host $dism
           Write-Host $sc
           Write-Host $tasks
+      - name: Проверка read-only System Control snapshot
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-system-observation"
+          New-Item -ItemType Directory -Path $stateHome | Out-Null
+          $profile = Join-Path $stateHome "observe.yaml"
+          $id = "WinState-CI-" + [Guid]::NewGuid().ToString('N')
+          @"
+          schemaVersion: 2
+          metadata:
+            name: System observation
+          registry:
+            - hive: HKCU
+              path: 'Software\WinState\$id'
+              name: Probe
+              state: absent
+          services:
+            - name: EventLog
+              state: running
+              startMode: unchanged
+          startup:
+            - name: $id
+              scope: user
+              state: absent
+          tasks:
+            - name: $id
+              state: absent
+          "@ | Set-Content -LiteralPath $profile -Encoding utf8
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot record $profile --home $stateHome
+          if ($LASTEXITCODE -ne 0) {
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- drift $profile --home $stateHome
+            throw 'Не подтверждено состояние System Control.'
+          }
+          $record = Get-ChildItem (Join-Path $stateHome 'snapshots/history') -Filter *.json -File | Select-Object -First 1
+          $state = (Get-Content -LiteralPath $record.FullName -Raw | ConvertFrom-Json).snapshot
+          if (-not $state.isComplete -or $state.matched -ne 4 -or @($state.resources).Count -ne 4) { throw 'Не все ресурсы System Control наблюдались.' }
+      - name: Проверка истории снимков
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-snapshot-history"
+          New-Item -ItemType Directory -Path $stateHome | Out-Null
+          Copy-Item -LiteralPath "samples/capture-drift/observe.yaml" -Destination (Join-Path $stateHome "observe.yaml")
+          $profile = Join-Path $stateHome "observe.yaml"
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot record $profile --home $stateHome
+          if ($LASTEXITCODE -ne 10) { throw 'Ожидалось отклонение в первом снимке.' }
+          $history = Join-Path $stateHome "snapshots/history"
+          $before = (Get-ChildItem -LiteralPath $history -Filter *.json -File | Select-Object -First 1).BaseName
+          $target = Join-Path $stateHome ".sandbox"
+          if (Test-Path $target) { throw 'Snapshot изменил Workspace.' }
+          New-Item -ItemType Directory -Path $target | Out-Null
+          [IO.File]::WriteAllText((Join-Path $target "observation.txt"), "WinState Capture и Drift", [Text.UTF8Encoding]::new($false))
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot record $profile --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'Второй снимок не подтвердил соответствие.' }
+          $after = (Get-ChildItem -LiteralPath $history -Filter *.json -File | Where-Object BaseName -ne $before | Select-Object -First 1).BaseName
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot inspect $after --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось прочитать запись истории.' }
+          $comparison = Join-Path $stateHome "comparison.json"
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot compare $before $after $comparison --home $stateHome
+          if ($LASTEXITCODE -ne 10) { throw 'Не обнаружено восстановление соответствия.' }
+          $changes = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
+          if (-not $changes.isConclusive -or @($changes.differences).Count -ne 2 -or @($changes.differences | Where-Object change -ne 'resolved').Count -ne 0) { throw 'Некорректное сравнение.' }
+          exit 0 # Код 10 у compare ожидаем и проверен выше.
       - name: Вертикальная проверка Capture и Drift
         if: runner.os == 'Windows'
         shell: pwsh
@@ -258,6 +321,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Capture завершился ошибкой." }
           if (-not (Test-Path $snapshot)) { throw "YAML-снимок не создан." }
           if (-not (Test-Path "$snapshot.snapshot.json")) { throw "Манифест снимка не создан." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot verify $snapshot --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'SHA-256 снимка не совпадает.' }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate $snapshot --home $stateHome
           if ($LASTEXITCODE -ne 0) { throw "Созданный снимок не прошёл validation." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- drift $snapshot $report --home $stateHome
@@ -265,6 +330,22 @@ jobs:
           if (-not (Test-Path $report)) { throw "JSON-отчёт drift не создан." }
           $drift = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
           if ($drift.hasDrift) { throw "JSON-отчёт сообщил об отклонениях." }
+      - name: Проверка расширенного Capture Windows Settings
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-winstate"
+          $snapshot = Join-Path $stateHome "snapshots/ci-extended.yaml"
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- capture $snapshot "Windows Settings CI" --windows-settings --home $stateHome
+          if ($LASTEXITCODE -notin 0, 6) { throw 'Ошибка расширенного Capture.' }
+          $manifest = Get-Content -LiteralPath "$snapshot.snapshot.json" -Raw | ConvertFrom-Json
+          if ($manifest.schemaVersion -ne 2 -or $manifest.counts.windowsSettings -lt 2) { throw 'Windows Settings не собраны.' }
+          $yaml = Get-Content -LiteralPath $snapshot -Raw
+          if ($yaml -notmatch 'activeScheme:' -or $yaml -notmatch 'fonts:' -or $yaml -notmatch 'adapterId:') { throw 'Неполная инвентаризация Windows Settings.' }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate $snapshot --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'Расширенный YAML не прошёл validation.' }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot verify $snapshot --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'Расширенный снимок не прошёл проверку целостности.' }
       - name: Вертикальная проверка Environment Provider
         if: runner.os == 'Windows'
         shell: pwsh

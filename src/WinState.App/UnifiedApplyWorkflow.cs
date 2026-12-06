@@ -19,7 +19,10 @@ public sealed record UnifiedApplyPlanReport(
     ProfileValidationResult Validation,
     UnifiedApplyPlan Plan,
     IReadOnlyCollection<ProviderDiagnostic> Diagnostics,
-    bool IsSupported);
+    bool IsSupported)
+{
+    public IReadOnlyList<ResourceObservation> Observations { get; init; } = [];
+}
 
 public sealed record UnifiedApplyStatusReport(
     IReadOnlyCollection<string> RegisteredProviders,
@@ -204,11 +207,20 @@ public sealed class UnifiedApplyWorkflow
 
     public IReadOnlyCollection<string> RegisteredProviders => _engine.RegisteredProviders;
 
-    public async Task<UnifiedApplyPlanReport> PlanAsync(
+    public Task<UnifiedApplyPlanReport> PlanAsync(
+        string profilePath, IReadOnlyDictionary<string, string>? variables,
+        IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken)
+        => PlanCoreAsync(profilePath, variables, environment, false, cancellationToken);
+
+    internal Task<UnifiedApplyPlanReport> ObserveAsync(string profilePath, IReadOnlyDictionary<string, string>? variables,
+        IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken)
+        => PlanCoreAsync(profilePath, variables, environment, true, cancellationToken);
+
+    private async Task<UnifiedApplyPlanReport> PlanCoreAsync(
         string profilePath,
         IReadOnlyDictionary<string, string>? variables,
         IReadOnlyDictionary<string, string?> environment,
-        CancellationToken cancellationToken)
+        bool observe, CancellationToken cancellationToken)
     {
         var loaded = await _profileEngine.LoadAsync(
             profilePath,
@@ -228,6 +240,7 @@ public sealed class UnifiedApplyWorkflow
         var systemProfile = _systemProfileLoader.Load(loaded);
         var settings = WindowsSettingsProfile.Load(loaded);
         var actions = new List<PlannedAction>();
+        List<ResourceObservation>? observations = observe ? [] : null;
         var diagnostics = new List<ProviderDiagnostic>();
         var supported = true;
         var workingDirectory = Path.GetDirectoryName(Path.GetFullPath(profilePath))
@@ -250,7 +263,7 @@ public sealed class UnifiedApplyWorkflow
                 providerContext,
                 planningContext,
                 actions,
-                diagnostics,
+                diagnostics, observations,
                 cancellationToken);
         }
 
@@ -263,7 +276,7 @@ public sealed class UnifiedApplyWorkflow
                 providerContext,
                 planningContext,
                 actions,
-                diagnostics,
+                diagnostics, observations,
                 cancellationToken);
         }
 
@@ -276,7 +289,7 @@ public sealed class UnifiedApplyWorkflow
                 providerContext,
                 planningContext,
                 actions,
-                diagnostics,
+                diagnostics, observations,
                 cancellationToken);
         }
 
@@ -289,7 +302,7 @@ public sealed class UnifiedApplyWorkflow
                 providerContext,
                 planningContext,
                 actions,
-                diagnostics,
+                diagnostics, observations,
                 cancellationToken);
         }
 
@@ -297,19 +310,29 @@ public sealed class UnifiedApplyWorkflow
         {
             supported &= await AppendPlanAsync(_settingsProvider, settings,
                 "Windows Settings доступен только в Windows.", providerContext, planningContext,
-                actions, diagnostics, cancellationToken);
+                actions, diagnostics, observations, cancellationToken);
         }
 
         if (loaded.Workspace is { HasResources: true })
         {
-            var workspace = await _workspace.PlanProfileAsync(loaded, cancellationToken);
-            var blocked = workspace.Report.Actions.Where(action => action.Blocked).ToArray();
-            supported &= workspace.Report.IsSupported && workspace.Report.IsValid && blocked.Length == 0;
-            diagnostics.AddRange(workspace.Report.Diagnostics.Select(message =>
-                new ProviderDiagnostic("workspace.diagnostic", message, false)));
-            diagnostics.AddRange(blocked.Select(action =>
-                new ProviderDiagnostic("workspace.blocked", action.Explanation, false)));
-            actions.AddRange(workspace.Actions);
+            try
+            {
+                var workspace = await _workspace.PlanProfileAsync(loaded, cancellationToken);
+                var blocked = workspace.Report.Actions.Where(action => action.Blocked).ToArray();
+                supported &= workspace.Report.IsSupported && workspace.Report.IsValid && blocked.Length == 0;
+                diagnostics.AddRange(workspace.Report.Diagnostics.Select(message =>
+                    new ProviderDiagnostic("workspace.diagnostic", message, false)));
+                diagnostics.AddRange(blocked.Select(action =>
+                    new ProviderDiagnostic("workspace.blocked", action.Explanation, false)));
+                actions.AddRange(workspace.Actions);
+                if (observations is not null) observations.AddRange(_workspace.ObserveResources(loaded, workspace.Report));
+            }
+            catch (Exception exception) when (observe && IsObservationFailure(exception))
+            {
+                supported = false;
+                diagnostics.Add(new ProviderDiagnostic("workspace.observation.failed", "Не удалось прочитать состояние Workspace."));
+                observations!.AddRange(_workspace.ObserveResources(loaded, null));
+            }
         }
 
         return new UnifiedApplyPlanReport(
@@ -317,7 +340,7 @@ public sealed class UnifiedApplyWorkflow
             validation,
             _engine.BuildPlan(loaded.Profile.Metadata.Name, actions),
             diagnostics,
-            supported);
+            supported) { Observations = observations?.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray() ?? [] };
     }
 
     public async Task<ApplyEngineReport> ApplyAsync(
@@ -500,7 +523,7 @@ public sealed class UnifiedApplyWorkflow
         ProviderContext providerContext,
         PlanningContext planningContext,
         ICollection<PlannedAction> actions,
-        ICollection<ProviderDiagnostic> diagnostics,
+        ICollection<ProviderDiagnostic> diagnostics, ICollection<ResourceObservation>? observations,
         CancellationToken cancellationToken)
     {
         var supported = provider switch
@@ -515,26 +538,68 @@ public sealed class UnifiedApplyWorkflow
         if (!supported)
         {
             diagnostics.Add(new ProviderDiagnostic($"{provider.Id}.unsupported", unsupportedMessage, true));
+            ResourceObservation.Append(observations, desiredState.Resources, null);
             return false;
         }
 
-        var discovery = await provider.DiscoverAsync(providerContext, cancellationToken);
-        diagnostics.AddRange(discovery.Diagnostics);
-        // Ошибка discovery не означает отсутствие ресурсов: не строим план установки/удаления из пустого inventory.
-        if (discovery.Diagnostics.Any(diagnostic => !diagnostic.IsWarning ||
-            diagnostic.Code.Contains("failed", StringComparison.OrdinalIgnoreCase)))
-            return false;
-        var planned = await provider.PlanAsync(
-            desiredState,
-            new CurrentProviderState(discovery.Resources),
-            planningContext,
-            cancellationToken);
-        foreach (var action in planned)
+        try
         {
-            actions.Add(action);
+            var discovery = await provider.DiscoverAsync(providerContext, cancellationToken);
+            diagnostics.AddRange(discovery.Diagnostics);
+            // Ошибка discovery не означает отсутствие ресурсов.
+            if (discovery.Diagnostics.Any(diagnostic => !diagnostic.IsWarning ||
+                diagnostic.Code.Contains("failed", StringComparison.OrdinalIgnoreCase)))
+            {
+                ResourceObservation.Append(observations, desiredState.Resources, null);
+                return false;
+            }
+            var current = new CurrentProviderState(discovery.Resources);
+            // Целевые Windows-провайдеры читают каждый ресурс отдельно. Ошибка одной задачи/метрики
+            // не должна превращать уже доступные соседние ресурсы в неизвестные.
+            if (observations is not null && provider is (WindowsSystemProvider or WindowsSettingsProvider))
+            {
+                var complete = true;
+                foreach (var resource in desiredState.Resources)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var result = await provider.PlanAsync(new DesiredProviderState([resource]), current, planningContext, cancellationToken);
+                        ResourceObservation.Append(observations, [resource], result);
+                        foreach (var action in result) actions.Add(action);
+                        complete &= !result.Any(action => action.Operation is ActionType.Manual or ActionType.Unsupported);
+                    }
+                    catch (Exception exception) when (IsObservationFailure(exception))
+                    {
+                        diagnostics.Add(ObservationDiagnostic(provider.Id, exception));
+                        ResourceObservation.Append(observations, [resource], null);
+                        complete = false;
+                    }
+                }
+                return complete;
+            }
+            var planned = await provider.PlanAsync(desiredState, current, planningContext, cancellationToken);
+            ResourceObservation.Append(observations, desiredState.Resources, planned);
+            foreach (var action in planned) actions.Add(action);
+            return !planned.Any(action => action.Operation is ActionType.Unsupported or ActionType.Manual);
         }
+        catch (Exception exception) when (observations is not null && IsObservationFailure(exception))
+        {
+            diagnostics.Add(ObservationDiagnostic(provider.Id, exception));
+            ResourceObservation.Append(observations, desiredState.Resources, null);
+            return false;
+        }
+    }
 
-        return !planned.Any(action => action.Operation is ActionType.Unsupported or ActionType.Manual);
+    private static bool IsObservationFailure(Exception exception) => exception is IOException or UnauthorizedAccessException or
+        InvalidDataException or InvalidOperationException or PlatformNotSupportedException or JsonException or
+        System.ComponentModel.Win32Exception or ProcessTerminationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException;
+
+    private static ProviderDiagnostic ObservationDiagnostic(string provider, Exception exception)
+    {
+        var root = exception.GetBaseException();
+        return new ProviderDiagnostic(provider + ".observation.failed",
+            $"Ошибка чтения ({root.GetType().Name}, HRESULT 0x{(uint)root.HResult:x8}).");
     }
 
     private static bool UsesEnvironment(Domain.Profiles.WinStateProfile profile)

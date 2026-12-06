@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v1.4.0 — Windows Settings** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v1.5.0 — Capture & Drift** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -52,6 +52,20 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Capture & Drift — v1.5.0
+
+Снимки конфигурации, проверка SHA-256 и read-only история соответствия всех ресурсов профиля:
+
+```powershell
+winstate capture current.yaml --windows-settings
+winstate snapshot verify current.yaml
+winstate snapshot record samples/capture-drift/observe.yaml
+winstate snapshot list
+winstate snapshot compare <id1> <id2> comparison.json
+```
+
+Снимки истории не содержат значения ресурсов; `matched`, `drift`, `blocked` и `unknown` позволяют отличать несовпадение от ошибок чтения. Сравнение доступно в Forge и CLI. [Руководство](docs/CAPTURE_DRIFT.md) · [Изменения 1.5.0](docs/releases/v1.5.0.md).
 
 ## Windows Settings — v1.4.0
 
@@ -252,8 +266,8 @@ CI проверяет Windows и Ubuntu: восстановление NuGet-за
 Релизные ZIP-файлы:
 
 ```text
-WinState-1.4.0-win-x64.zip
-WinState-1.4.0-win-arm64.zip
+WinState-1.5.0-win-x64.zip
+WinState-1.5.0-win-arm64.zip
 Индивидуальные .sha256 и SHA256SUMS
 ```
 
@@ -272,7 +286,7 @@ WinState-1.4.0-win-arm64.zip
 
 C# 12, .NET 8, YamlDotNet, Spectre.Console, SQLite, Windows API, WinGet, DISM и Git. Доменная модель, провайдеры, оркестрация, хранилище, терминальный интерфейс и обновление разделены на отдельные проекты.
 
-Ограничения текущей версии: файлы Workspace работают с UTF-8; WinGet inventory не всегда сообщает scope; PowerShell-модули автоматически не удаляются; ссылки на секреты не материализуются в ресурсах. Capture пока не экспортирует все ресурсы Workspace, Windows System Control и Windows Settings. Распределённое управление относится к дальнейшему развитию.
+Ограничения текущей версии: файлы Workspace работают с UTF-8; WinGet inventory не всегда сообщает scope; PowerShell-модули автоматически не удаляются; ссылки на секреты не материализуются в ресурсах. Capture не экспортирует чувствительные значения Workspace и Windows System Control в YAML; для них доступна история соответствия объявленных ресурсов. Снимки не заменяют backup. Распределённое управление относится к дальнейшему развитию.
 
 ## Лицензия
 
