@@ -28,6 +28,7 @@ public sealed class ForgeShell
         new("transactions", "Транзакции"),
         new("doctor", "Диагностика"),
         new("legacy", "Обновления и прежний интерфейс"),
+        new("portable", "Переносимое окружение"),
         new("exit", "Выход")
     ];
 
@@ -70,6 +71,7 @@ public sealed class ForgeShell
                         case "drift": await DriftAsync(token); break;
                         case "transactions": await TransactionsAsync(token); break;
                         case "doctor": await DoctorAsync(token); break;
+                        case "portable": await PortableAsync(token); break;
                         case "legacy": return await new CyberForgeShell(_app).RunAsync(false, token);
                     }
                 }
@@ -213,6 +215,70 @@ public sealed class ForgeShell
             new[] { Back }.Concat(entries.Select(item =>
                 new ForgeMenuItem(item.Path, $"{item.Name} · {item.Path}")))));
         return selected.Id == Back.Id ? null : selected.Id;
+    }
+
+    private async Task PortableAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            Header("Переносимое окружение");
+            var choice = Choose("Действие", new("pack", "Собрать ZIP профиля"),
+                new("verify", "Проверить и показать комплект"), new("unpack", "Импортировать комплект"),
+                new("cache-list", "Инвентарь офлайн-кеша"), new("cache-add", "Добавить локальный артефакт"),
+                new("cache-verify", "Проверить SHA-256 артефакта"), new("cache-get", "Извлечь артефакт"), Back);
+            if (choice == "back") return;
+            if (choice == "pack")
+            {
+                var profile = await PickProfileAsync(false, token);
+                if (profile is null) continue;
+                var zip = Read("Новый ZIP:");
+                if (zip.Length == 0 || !Confirm("Комплект включает исходные файлы. Убедитесь, что в них нет секретов. Создать ZIP?"))
+                    continue;
+                ShowBundle(await PortableBundle.PackAsync(profile, zip, token));
+            }
+            else if (choice is "verify" or "unpack")
+            {
+                var zip = Read("Путь к ZIP:");
+                if (zip.Length == 0) continue;
+                ShowBundle(await PortableBundle.VerifyAsync(zip, token));
+                if (choice == "unpack")
+                {
+                    var destination = Read("Новый каталог (не должен существовать):");
+                    if (destination.Length != 0 && Confirm("Импортировать исходники без применения?"))
+                        Line("Профиль: " + await PortableBundle.UnpackAsync(zip, destination, token));
+                }
+                Line("SHA-256 не подтверждает происхождение. Проверьте профиль и план перед применением.");
+            }
+            else if (choice == "cache-list")
+            {
+                Line("Инвентарь без проверки целостности:");
+                RenderTable(["SHA-256", "Байт"], _app.Cache.List()
+                    .Select(item => new[] { item.Sha256, item.SizeBytes.ToString(CultureInfo.InvariantCulture) }));
+            }
+            else
+            {
+                var hash = Read("Ожидаемый SHA-256:");
+                if (hash.Length == 0) continue;
+                CachedArtifact artifact;
+                if (choice == "cache-verify") artifact = await _app.Cache.VerifyAsync(hash, token);
+                else
+                {
+                    var path = Read(choice == "cache-add" ? "Локальный исходный файл:" : "Новый файл назначения:");
+                    if (path.Length == 0 || !Confirm("Скопировать проверенные байты без запуска артефакта?")) continue;
+                    artifact = choice == "cache-add" ? await _app.Cache.AddAsync(path, hash, token) :
+                        await _app.Cache.ExportAsync(hash, path, token);
+                }
+                Pairs(("SHA-256", artifact.Sha256), ("Байт", artifact.SizeBytes.ToString(CultureInfo.InvariantCulture)));
+            }
+            Pause();
+        }
+    }
+
+    private void ShowBundle(BundleManifest manifest)
+    {
+        Pairs(("Корневой профиль", manifest.RootProfile), ("Схема комплекта", manifest.SchemaVersion.ToString()));
+        RenderTable(["Путь", "Тип", "Байт", "SHA-256"], manifest.Files.Select(file =>
+            new[] { file.Path, file.Kind, file.SizeBytes.ToString(CultureInfo.InvariantCulture), file.Sha256 }));
     }
 
     private async Task ProfilesAsync(CancellationToken token)

@@ -1,0 +1,15 @@
+schemaVersion: 2
+metadata:
+  name: Portable workspace
+variables:
+  edition: basic
+modules:
+  - path: modules/basic.yaml
+    when:
+      variables: { edition: basic }
+  - path: modules/advanced.yaml
+    when:
+      variables: { edition: advanced }
+workspace:
+  directories:
+    - path: .sandbox

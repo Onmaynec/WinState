@@ -73,6 +73,8 @@ internal static class WinStateCli
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
                 "snapshot" => await SnapshotAsync(application, invocation, cancellationToken),
+                "bundle" => await BundleAsync(invocation, cancellationToken),
+                "cache" => await CacheAsync(application, invocation, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "profile" => await ProfileAsync(application, invocation, cancellationToken),
                 "workspace" => await WorkspaceAsync(application, invocation, cancellationToken),
@@ -298,6 +300,70 @@ internal static class WinStateCli
         }
 
         Console.WriteLine("[ГОТОВО] Отклонения не обнаружены.");
+        return 0;
+    }
+
+    private static async Task<int> BundleAsync(CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        if (invocation.Variables.Count != 0)
+            throw new ArgumentException("Комплект исходников не использует --var. Задайте переменные при проверке профиля на целевой машине.");
+        switch (args.Count > 1 ? args[1].ToLowerInvariant() : "")
+        {
+            case "pack" when args.Count == 4:
+                var manifest = await PortableBundle.PackAsync(args[2], args[3], token);
+                PrintBundle(manifest);
+                Console.WriteLine("[ГОТОВО] ZIP создан. Проверьте конфиденциальность исходных файлов перед передачей.");
+                return 0;
+            case "verify" when args.Count == 3:
+            case "inspect" when args.Count == 3:
+                PrintBundle(await PortableBundle.VerifyAsync(args[2], token));
+                Console.WriteLine("[ГОТОВО] Состав и SHA-256 проверены; подлинность отправителя не подтверждается.");
+                return 0;
+            case "unpack" when args.Count == 4:
+                var profile = await PortableBundle.UnpackAsync(args[2], args[3], token);
+                Console.WriteLine($"[ГОТОВО] Профиль: {profile}");
+                Console.WriteLine("Ничего не применено. Проверьте профиль и план на целевой машине.");
+                return 0;
+            default:
+                Console.Error.WriteLine("Использование: winstate bundle <pack <profile> <zip>|inspect <zip>|verify <zip>|unpack <zip> <новый каталог>>");
+                return 2;
+        }
+    }
+
+    private static void PrintBundle(BundleManifest manifest)
+    {
+        Console.WriteLine($"Корневой профиль: {manifest.RootProfile}");
+        Console.WriteLine($"Схема комплекта: {manifest.SchemaVersion}; файлов: {manifest.Files.Count}");
+        foreach (var file in manifest.Files)
+            Console.WriteLine($"{file.Sha256}  {file.SizeBytes,10}  {file.Kind,-17} {file.Path}");
+    }
+
+    private static async Task<int> CacheAsync(WinStateApplication application, CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        var cache = application.Cache;
+        CachedArtifact result;
+        switch (args.Count > 1 ? args[1].ToLowerInvariant() : "")
+        {
+            case "add" when args.Count == 4:
+                result = await cache.AddAsync(args[2], args[3], token);
+                break;
+            case "verify" when args.Count == 3:
+                result = await cache.VerifyAsync(args[2], token);
+                break;
+            case "get" when args.Count == 4:
+                result = await cache.ExportAsync(args[2], args[3], token);
+                break;
+            case "list" when args.Count == 2:
+                Console.WriteLine("Кеш (инвентарь без проверки SHA-256):");
+                foreach (var item in cache.List()) Console.WriteLine($"{item.Sha256}  {item.SizeBytes}");
+                return 0;
+            default:
+                Console.Error.WriteLine("Использование: winstate cache <add <file> <sha256>|list|verify <sha256>|get <sha256> <новый файл>>");
+                return 2;
+        }
+        Console.WriteLine($"[ГОТОВО] SHA-256: {result.Sha256}; байт: {result.SizeBytes}. Артефакт не запускался.");
         return 0;
     }
 
@@ -937,7 +1003,7 @@ internal static class WinStateCli
     private static void PrintHelp()
     {
         Console.WriteLine("""
-        WINSTATE 1.4
+        WINSTATE
         Управление конфигурацией Windows и рабочего окружения как кодом.
 
         Основные команды:
@@ -954,6 +1020,15 @@ internal static class WinStateCli
           winstate snapshot compare <id1> <id2> [отчёт.json] Сравнить статусы ресурсов
           winstate snapshot verify <снимок.yaml>   Проверить SHA-256 YAML
           winstate drift <профиль> [отчёт.json]     Найти отклонения без изменений системы
+
+        Portable Environment:
+          winstate bundle pack <profile> <zip>       Собрать исходники, все модули и Workspace source
+          winstate bundle inspect|verify <zip>       Проверить манифест и SHA-256
+          winstate bundle unpack <zip> <каталог>     Импорт в новый каталог без применения
+          winstate cache add <file> <sha256>         Сохранить проверенный локальный артефакт
+          winstate cache list                       Инвентарь кеша
+          winstate cache verify <sha256>             Проверить сохранённые байты
+          winstate cache get <sha256> <file>         Извлечь проверенный артефакт без перезаписи
 
         Profile Engine 2.0:
           winstate profile inspect <profile>        Выбранные inputs и layers

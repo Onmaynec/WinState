@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.5.0 — Capture & Drift** · справочник пользователя и разработчика.
+**v1.6.0 — Portable Environment** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -28,6 +28,7 @@
 | [Windows Settings](WINDOWS_SETTINGS.md) | Питание, метрика адаптера, Terminal и шрифты |
 | [Windows System Control](SYSTEM_CONTROL.md) | Реестр, службы, автозагрузка и задачи |
 | [Workspace Control](WORKSPACE_CONTROL.md) | Git, модули PowerShell, файлы, каталоги и ownership |
+| [Переносимое окружение](PORTABLE_ENVIRONMENT.md) | Проверяемые комплекты и офлайн-кеш |
 | [Capture и Drift](CAPTURE_DRIFT.md) | Снимки, проверка отклонений и отчётность |
 
 ## Применение, восстановление и безопасность
@@ -52,6 +53,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.6.0 | [Portable Environment](releases/v1.6.0.md) |
 | 1.5.0 | [Capture & Drift](releases/v1.5.0.md) |
 | 1.4.0 | [Windows Settings](releases/v1.4.0.md) |
 | 1.3.0 | [Forge 2.0](releases/v1.3.0.md) |
@@ -59,6 +61,7 @@
 | 1.1.0 | [Transaction Engine 2.0](releases/v1.1.0.md) |
 | 1.0.1 | [Стабильность и восстановление](releases/v1.0.1.md) |
 | 1.0.0 | [Workspace Control и Recovery](releases/v1.0.0.md) |
-| 0.9.0 | [Capture и Drift](releases/v0.9.0.md) |
+| 0.9.0 | [Переносимое окружение](PORTABLE_ENVIRONMENT.md) | Проверяемые комплекты и офлайн-кеш |
+| [Capture и Drift](releases/v0.9.0.md) |
 
 Полный список изменений находится в [CHANGELOG.md](../CHANGELOG.md).

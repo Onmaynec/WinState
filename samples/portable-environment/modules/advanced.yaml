@@ -1,0 +1,5 @@
+schemaVersion: 2
+workspace:
+  files:
+    - path: .sandbox/message.txt
+      source: assets/advanced.txt

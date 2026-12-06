@@ -2,7 +2,7 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
-> Текущая версия: **v1.5.0 — Capture & Drift**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
+> Текущая версия: **v1.6.0 — Portable Environment**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
 
 ## Общий pipeline
 
@@ -255,3 +255,7 @@ Capture экспортирует поддерживаемые ресурсы, Dr
 ### Transaction Engine 2.0
 
 Workspace и Environment делегируют мутации ApplyEngine. Journal schema 2 фиксирует контрольную точку и Running до apply, RollingBack и RollbackRunning до восстановления; lock handle сериализует writer в пределах одного home. SQLite остаётся индексом истории, а не источником истины для recovery.
+
+## Переносимое окружение (1.6.0)
+
+`ProfileEngine.InspectPortableYaml` проверяет структуру YAML и перечисляет буквальные зависимости всех ветвей, не раскрывая переменные. `PortableBundle` в WinState.App собирает замкнутый граф исходных байтов, проверяет имена, размеры и SHA-256, импортирует в новый каталог. `OfflineCache` — потоковое контент-адресуемое хранилище локальных артефактов; никакой связи с выполнением провайдеров или владением ресурсами. CLI и Forge вызывают те же сценарии. [Границы и команды](PORTABLE_ENVIRONMENT.md).

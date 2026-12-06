@@ -16,7 +16,8 @@ public sealed class ForgeNavigationTests
     [InlineData(4, "transactions")]
     [InlineData(5, "doctor")]
     [InlineData(6, "legacy")]
-    [InlineData(7, "exit")]
+    [InlineData(7, "portable")]
+    [InlineData(8, "exit")]
     public void Forge2MenuRoutesByStableKey(int down, string expected)
     {
         var console = new TestConsole().Interactive();

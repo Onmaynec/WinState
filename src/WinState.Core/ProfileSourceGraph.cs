@@ -319,6 +319,60 @@ internal sealed class ProfileGraphLoader
         return full;
     }
 
+    // Portable bundles inspect every branch, not just the current platform/variables.
+    // No resolution of environment variables, secrets, or local target paths takes place here.
+    internal static PortableYamlReferences InspectPortableYaml(byte[] bytes, int fallbackVersion)
+    {
+        if (bytes.Length > MaxSourceBytes)
+            throw new InvalidDataException("YAML превышает лимит 4 МиБ.");
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, true);
+            var yaml = new YamlStream();
+            yaml.Load(reader);
+            if (yaml.Documents.Count != 1)
+                throw new InvalidDataException("Ожидается один YAML-документ.");
+            var mapping = Mapping(yaml.Documents[0].RootNode, "profile");
+            var budget = 100000;
+            CheckTree(mapping, new HashSet<YamlNode>(ReferenceEqualityComparer.Instance), 0, ref budget);
+            var version = Version(mapping, fallbackVersion);
+            ValidateLayer(mapping, version, false);
+            var modules = Strings(Get(mapping, "extends"), "extends")
+                .Concat(Strings(Get(mapping, "includes"), "includes")).ToList();
+            var assets = new List<string>();
+            void ReadAssets(YamlMappingNode layer)
+            {
+                if (Get(layer, "workspace") is not { } work) return;
+                foreach (var node in Sequence(Get(Mapping(work, "workspace"), "files"), "workspace.files"))
+                    if (Get(Mapping(node, "workspace.files[]"), "source") is { } source)
+                        assets.Add(Scalar(source, "workspace.files[].source"));
+            }
+            if (version == 2)
+            {
+                foreach (var node in Sequence(Get(mapping, "modules"), "modules"))
+                {
+                    var module = Mapping(node, "modules[]");
+                    Keys(module, ["path", "when"], "modules[]");
+                    modules.Add(Scalar(Get(module, "path"), "modules[].path"));
+                }
+                ReadAssets(mapping);
+                foreach (var node in Sequence(Get(mapping, "overlays"), "overlays"))
+                {
+                    var overlay = Mapping(node, "overlays[]");
+                    Keys(overlay, ["when", "apply"], "overlays[]");
+                    var body = Mapping(Get(overlay, "apply"), "overlays[].apply");
+                    ValidateLayer(body, version, true);
+                    ReadAssets(body);
+                }
+            }
+            return new(version, modules, assets);
+        }
+        catch (YamlException exception)
+        {
+            throw new InvalidDataException($"Некорректный YAML (строка {exception.Start.Line}).", exception);
+        }
+    }
+
     private async Task<Source> ReadAsync(string path, CancellationToken token)
     {
         if (_sources.TryGetValue(path, out var source))

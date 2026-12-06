@@ -13,6 +13,9 @@ public sealed record ProfileLoadOptions(
     bool RequireLock = false,
     bool AllowMissingSecrets = false);
 
+public sealed record PortableYamlReferences(int SchemaVersion, IReadOnlyList<string> Modules,
+    IReadOnlyList<string> WorkspaceSources);
+
 public sealed record LoadedProfile(
     WinStateProfile Profile,
     IReadOnlyList<string> SourceFiles,
@@ -25,6 +28,9 @@ public sealed record LoadedProfile(
 /// <summary>Загружает, объединяет и нормализует декларативные YAML-профили WinState.</summary>
 public sealed class ProfileEngine
 {
+    public static PortableYamlReferences InspectPortableYaml(byte[] bytes, int fallbackVersion = 1)
+        => ProfileGraphLoader.InspectPortableYaml(bytes, fallbackVersion);
+
     private static readonly Regex WindowsRootedPath = new(
         @"^(?:[A-Za-z]:[\\/]|\\\\)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);

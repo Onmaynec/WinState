@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v1.5.0 — Capture & Drift** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v1.6.0 — Portable Environment** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -16,6 +16,7 @@ WinState сохраняет настройки компьютера в YAML-пр
 - Разрешённые разделы реестра, службы, автозагрузка и задачи планировщика.
 - Windows Settings: действующие схемы питания, метрика адаптера, отдельные профили Terminal, проверка регистрации шрифтов.
 - Workspace Control: настройки Git, модули PowerShell, управляемые файлы и каталоги.
+- Проверяемые ZIP-комплекты исходников YAML и офлайн-кеш артефактов по SHA-256.
 - Снимки состояния (Capture) и поиск расхождений (Drift) без изменения системы.
 - Единый граф действий, независимые разрешения на опасные операции, проверка результата и транзакционный откат.
 - Восстановление прерванных транзакций, журнал с SHA-256 и межпроцессная блокировка.
@@ -52,6 +53,22 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Portable Environment — v1.6.0
+
+Перенос исходников YAML, всех условных модулей и связанных Workspace source без изменения системы:
+
+```powershell
+winstate bundle pack samples/portable-environment/profile.yaml workstation.zip
+winstate bundle inspect workstation.zip
+winstate bundle unpack workstation.zip imported
+winstate validate imported/profile.yaml --var edition=advanced
+winstate profile plan imported/profile.yaml --var edition=advanced
+```
+
+Офлайн-кеш сохраняет локальные файлы по заранее известному SHA-256, проверяет их при извлечении и не запускает установщики. Комплект не является резервной копией машины; lock создаётся заново на целевой машине. SHA-256 проверяет целостность, а не доверие к отправителю.
+
+[Руководство](docs/PORTABLE_ENVIRONMENT.md) · [Изменения 1.6.0](docs/releases/v1.6.0.md).
 
 ## Capture & Drift — v1.5.0
 
@@ -266,8 +283,8 @@ CI проверяет Windows и Ubuntu: восстановление NuGet-за
 Релизные ZIP-файлы:
 
 ```text
-WinState-1.5.0-win-x64.zip
-WinState-1.5.0-win-arm64.zip
+WinState-1.6.0-win-x64.zip
+WinState-1.6.0-win-arm64.zip
 Индивидуальные .sha256 и SHA256SUMS
 ```
 
