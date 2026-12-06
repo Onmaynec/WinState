@@ -184,9 +184,9 @@ public sealed class WorkspaceControlWorkflow
     {
         var loaded = FromProfile(profile);
         var resources = loaded.Manifest.Git.Select(item => (Kind: "git", Type: "git.config", Name: item.Key))
-            .Concat(loaded.Manifest.PowerShellModules.Select(item => ("module", "powershell.modules", item.Name)))
-            .Concat(loaded.Manifest.Directories.Select(item => ("directory", "files.managed", ResolveManagedPath(item.Path, loaded.Directory))))
-            .Concat(loaded.Manifest.Files.Select(item => ("file", "files.managed", ResolveManagedPath(item.Path, loaded.Directory))));
+            .Concat(loaded.Manifest.PowerShellModules.Select(item => (Kind: "module", Type: "powershell.modules", Name: item.Name)))
+            .Concat(loaded.Manifest.Directories.Select(item => (Kind: "directory", Type: "files.managed", Name: ResolveManagedPath(item.Path, loaded.Directory))))
+            .Concat(loaded.Manifest.Files.Select(item => (Kind: "file", Type: "files.managed", Name: ResolveManagedPath(item.Path, loaded.Directory))));
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var actions = (plan?.Actions ?? []).GroupBy(action => action.Provider + "\n" + action.Resource, comparer)
             .ToDictionary(group => group.Key, group => group.First(), comparer);

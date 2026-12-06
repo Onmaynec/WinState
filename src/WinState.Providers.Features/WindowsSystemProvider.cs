@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -437,22 +438,20 @@ public sealed class WindowsSystemClient : IWindowsSystemClient
         CancellationToken cancellationToken)
     {
         var query = await RunAsync("sc.exe", ["query", profile.Name], cancellationToken);
-        if (query.ExitCode != 0)
-        {
-            return new ServiceSnapshot(false, "missing", "missing");
-        }
-
-        var stateMatch = Regex.Match(query.Output, @"STATE\s*:\s*\d+\s+(?<state>[A-Z_]+)", RegexOptions.IgnoreCase);
+        if (query.ExitCode == 1060) return new ServiceSnapshot(false, "missing", "missing");
+        if (query.ExitCode != 0) throw new InvalidOperationException("Не удалось прочитать состояние службы.");
         var qc = await RunAsync("sc.exe", ["qc", profile.Name], cancellationToken);
-        var modeMatch = Regex.Match(qc.Output, @"START_TYPE\s*:\s*\d+\s+(?<mode>[A-Z_]+)", RegexOptions.IgnoreCase);
-        var state = stateMatch.Groups["state"].Value.Equals("RUNNING", StringComparison.OrdinalIgnoreCase)
-            ? "running"
-            : "stopped";
-        var mode = modeMatch.Groups["mode"].Value.ToUpperInvariant() switch
+        if (qc.ExitCode != 0) throw new InvalidOperationException("Не удалось прочитать режим запуска службы.");
+        // Числовые коды SCM; неизвестные/переходные состояния нельзя считать stopped/manual.
+        var state = Regex.Match(query.Output, @"STATE\s*:\s*(?<state>\d+)", RegexOptions.IgnoreCase).Groups["state"].Value switch
         {
-            "AUTO_START" => "automatic",
-            "DISABLED" => "disabled",
-            _ => "manual"
+            "1" => "stopped", "4" => "running",
+            _ => throw new InvalidDataException("Служба в переходном или неподдерживаемом состоянии.")
+        };
+        var mode = Regex.Match(qc.Output, @"START_TYPE\s*:\s*(?<mode>\d+)", RegexOptions.IgnoreCase).Groups["mode"].Value switch
+        {
+            "2" => "automatic", "3" => "manual", "4" => "disabled",
+            _ => throw new InvalidDataException("Не удалось однозначно определить режим запуска службы.")
         };
         return new ServiceSnapshot(true, state, mode);
     }
@@ -523,14 +522,46 @@ public sealed class WindowsSystemClient : IWindowsSystemClient
         return Task.FromResult(new WindowsSystemOperationResult(true, $"Startup entry {profile.Name} удалён."));
     }
 
-    public async Task<ScheduledTaskSnapshot> GetTaskAsync(
+    public Task<ScheduledTaskSnapshot> GetTaskAsync(
         ScheduledTaskProfile profile,
         CancellationToken cancellationToken)
     {
-        var result = await RunAsync("schtasks.exe", ["/Query", "/TN", profile.Name, "/XML"], cancellationToken);
-        return result.ExitCode == 0
-            ? new ScheduledTaskSnapshot(true, result.Output)
-            : new ScheduledTaskSnapshot(false, null);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Task Scheduler COM возвращает HRESULT: только точное отсутствие файла/пути считается missing.
+        // schtasks /Query возвращает одинаковый код для отсутствия и отказа в доступе.
+        object? service = null, folder = null, task = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)
+                ?? throw new InvalidOperationException("Task Scheduler COM недоступен.");
+            service = Activator.CreateInstance(type) ?? throw new InvalidOperationException("Не удалось подключиться к Task Scheduler.");
+            ((dynamic)service).Connect();
+            var path = "\\" + profile.Name.TrimStart('\\');
+            var separator = path.LastIndexOf('\\');
+            if (separator == path.Length - 1) throw new InvalidDataException("Ожидается имя задачи, не каталог.");
+            try
+            {
+                folder = ((dynamic)service).GetFolder(separator == 0 ? "\\" : path[..separator]);
+                task = ((dynamic)folder!).GetTask(path[(separator + 1)..]);
+            }
+            catch (COMException exception) when ((uint)exception.HResult is 0x80070002 or 0x80070003)
+            {
+                return Task.FromResult(new ScheduledTaskSnapshot(false, null));
+            }
+            string xml = ((dynamic)task!).Xml;
+            if (string.IsNullOrWhiteSpace(xml)) throw new InvalidDataException("Task Scheduler не вернул XML задачи.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new ScheduledTaskSnapshot(true, xml));
+        }
+        catch (COMException exception)
+        {
+            throw new InvalidOperationException($"Task Scheduler: ошибка чтения 0x{(uint)exception.HResult:x8}.", exception);
+        }
+        finally
+        {
+            foreach (var item in new[] { task, folder, service })
+                if (item is not null && Marshal.IsComObject(item)) Marshal.FinalReleaseComObject(item);
+        }
     }
 
     public async Task<WindowsSystemOperationResult> SetTaskAsync(

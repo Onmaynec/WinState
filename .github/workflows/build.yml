@@ -247,6 +247,40 @@ jobs:
           Write-Host $dism
           Write-Host $sc
           Write-Host $tasks
+      - name: Проверка read-only System Control snapshot
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-system-observation"
+          New-Item -ItemType Directory -Path $stateHome | Out-Null
+          $profile = Join-Path $stateHome "observe.yaml"
+          $id = "WinState-CI-" + [Guid]::NewGuid().ToString('N')
+          @"
+          schemaVersion: 2
+          metadata:
+            name: System observation
+          registry:
+            - hive: HKCU
+              path: 'Software\WinState\$id'
+              name: Probe
+              state: absent
+          services:
+            - name: EventLog
+              state: running
+              startMode: unchanged
+          startup:
+            - name: $id
+              scope: user
+              state: absent
+          tasks:
+            - name: $id
+              state: absent
+          "@ | Set-Content -LiteralPath $profile -Encoding utf8
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot record $profile --home $stateHome
+          if ($LASTEXITCODE -ne 0) { throw 'Не подтверждено состояние System Control.' }
+          $record = Get-ChildItem (Join-Path $stateHome 'snapshots/history') -Filter *.json -File | Select-Object -First 1
+          $state = (Get-Content -LiteralPath $record.FullName -Raw | ConvertFrom-Json).snapshot
+          if (-not $state.isComplete -or $state.matched -ne 4 -or @($state.resources).Count -ne 4) { throw 'Не все ресурсы System Control наблюдались.' }
       - name: Проверка истории снимков
         shell: pwsh
         run: |

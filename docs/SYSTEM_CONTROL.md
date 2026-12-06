@@ -9,7 +9,7 @@
 - allowlisted Registry values;
 - существующие Windows Services;
 - Startup entries через Registry Run;
-- Scheduled Tasks через `schtasks.exe`.
+- Scheduled Tasks: чтение через Task Scheduler COM (1.5.0), изменение через `schtasks.exe`.
 
 ## Профиль
 
@@ -128,3 +128,7 @@ load → validate → targeted discovery → plan → policy gates
 - Registry keys вне Software allowlist блокируются;
 - dependency references пока указываются как точные action IDs;
 - system-control секции загружаются отдельным совместимым loader поверх schema v1.
+
+## Наблюдение в 1.5.0
+
+При чтении службы только код SCM 1060 означает её отсутствие; переходное состояние, непонятный режим запуска или другая ошибка не считаются остановленной службой. Для задачи используется Task Scheduler COM: проверка отсутствия по HRESULT, а не по общему exit code `schtasks /Query`. Ошибка чтения помечает соответствующий провайдер `unknown` при `snapshot record` / `drift`. Изменения настроек в наблюдении не выполняются. [Capture и Drift](CAPTURE_DRIFT.md).
