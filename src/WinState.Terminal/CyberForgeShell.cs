@@ -118,9 +118,10 @@ public sealed class CyberForgeShell
                 {
                     try
                     {
-                        report = await _application.ApplyUnifiedAsync(
+                        report = await _application.ApplyReviewedUnifiedAsync(
                             profile,
                             null,
+                            PlanReviewFingerprint.ForProfile(plan),
                             new ApplyEngineOptions
                             {
                                 AutomaticRollback = true,
@@ -131,7 +132,6 @@ public sealed class CyberForgeShell
                                 AllowWorkspaceModules = allowWorkspaceModules,
                                 AllowReboot = false
                             },
-                            allowAdmin,
                             cancellationToken);
                     }
                     catch (Exception exception) when (exception is IOException

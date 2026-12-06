@@ -39,7 +39,7 @@ internal static class WinStateCli
             }
 
             await using var interactiveApplication = WinStateApplication.Create(invocation.HomeOverride, quiet: true);
-            return await new WinStateTerminalShell(interactiveApplication).RunAsync(false, cancellationToken);
+            return await new ForgeShell(interactiveApplication, variables: invocation.Variables).RunAsync(false, cancellationToken);
         }
 
         if (invocation.Arguments[0] is "--help" or "-h" or "help")
@@ -67,7 +67,7 @@ internal static class WinStateCli
             await using var application = WinStateApplication.Create(invocation.HomeOverride, quiet: quiet);
             return command switch
             {
-                "ui" => await UiAsync(application, invocation.Arguments, cancellationToken),
+                "ui" => await UiAsync(application, invocation, cancellationToken),
                 "doctor" => await DoctorAsync(application, cancellationToken),
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
@@ -103,17 +103,21 @@ internal static class WinStateCli
 
     private static Task<int> UiAsync(
         WinStateApplication application,
-        IReadOnlyList<string> arguments,
+        CliInvocation invocation,
         CancellationToken cancellationToken)
     {
+        var arguments = invocation.Arguments;
         var demo = arguments.Skip(1).Any(value => value.Equals("--demo", StringComparison.OrdinalIgnoreCase));
+        var legacy = arguments.Skip(1).Any(value => value.Equals("--legacy", StringComparison.OrdinalIgnoreCase));
         if (!demo && (Console.IsInputRedirected || Console.IsOutputRedirected))
         {
             Console.Error.WriteLine("[ОШИБКА] Интерактивная панель требует терминал. Для проверки используйте: winstate ui --demo");
             return Task.FromResult(2);
         }
 
-        return new WinStateTerminalShell(application).RunAsync(demo, cancellationToken);
+        return legacy
+            ? new WinState.Cli.WinState08Shell(application).RunAsync(demo, cancellationToken)
+            : new ForgeShell(application, variables: invocation.Variables).RunAsync(demo, cancellationToken);
     }
 
     private static async Task<int> DoctorAsync(WinStateApplication application, CancellationToken cancellationToken)
@@ -865,12 +869,12 @@ internal static class WinStateCli
     private static void PrintHelp()
     {
         Console.WriteLine("""
-        WINSTATE 1.2
+        WINSTATE 1.3
         Управление конфигурацией Windows и рабочего окружения как кодом.
 
         Основные команды:
           winstate                                  Открыть интерактивную панель
-          winstate ui [--demo]                      Открыть панель или вывести CI-превью
+          winstate ui [--demo] [--legacy]           Forge 2.0, CI-превью или прежняя панель
           winstate --help                           Показать справку
           winstate --version                        Показать версию
           winstate architecture                     Показать границы модулей

@@ -86,13 +86,19 @@
 - шаблоны, ссылки на секреты без материализации, lock-файл;
 - единый план и совместимость со схемой 1.
 
-## Следующие направления после 1.2
+## Этап 14 — Forge 2.0 (1.3.0)
+
+- единая панель с прямым доступом к профилям, Workspace, Drift, транзакциям и диагностике;
+- поиск, просмотр графа и lock, реальные отчёты;
+- повторная проверка отпечатка плана до исполнения и отдельные подтверждения рисков;
+- безопасный demo и совместимый прежний интерфейс.
+
+## Следующие направления после 1.3
 
 Подробный порядок следующих релизов: [ROADMAP.md](../ROADMAP.md).
 
 - расширенная работа с PowerShell repositories и offline module cache;
 - managed file templates с безопасным secret injection;
 - signed provenance/SBOM для release assets;
-- расширение UI разделом Workspace Control;
 - remote fleet inventory и централизованные drift reports;
 - дополнительные Windows providers без ослабления ownership/risk gates.

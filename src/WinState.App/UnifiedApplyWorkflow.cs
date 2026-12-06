@@ -299,6 +299,30 @@ public sealed class UnifiedApplyWorkflow
         CancellationToken cancellationToken)
     {
         var plan = await PlanAsync(profilePath, variables, environment, cancellationToken);
+        return await ExecutePlanAsync(profilePath, plan, options, isElevated, cancellationToken);
+    }
+
+    public async Task<ApplyEngineReport> ApplyReviewedAsync(
+        string profilePath,
+        IReadOnlyDictionary<string, string>? variables,
+        IReadOnlyDictionary<string, string?> environment,
+        string reviewedFingerprint,
+        ApplyEngineOptions options,
+        bool isElevated,
+        CancellationToken cancellationToken)
+    {
+        var plan = await PlanAsync(profilePath, variables, environment, cancellationToken);
+        PlanReviewFingerprint.RequireMatch(reviewedFingerprint, PlanReviewFingerprint.ForProfile(plan));
+        return await ExecutePlanAsync(profilePath, plan, options, isElevated, cancellationToken);
+    }
+
+    private async Task<ApplyEngineReport> ExecutePlanAsync(
+        string profilePath,
+        UnifiedApplyPlanReport plan,
+        ApplyEngineOptions options,
+        bool isElevated,
+        CancellationToken cancellationToken)
+    {
         if (!plan.Validation.IsValid)
         {
             throw new InvalidDataException("Профиль содержит ошибки и не может быть применён.");

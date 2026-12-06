@@ -178,6 +178,19 @@ public sealed class WinStateApplication : IAsyncDisposable
                 reportDirectory,
                 cancellationToken, new ProfileLoadOptions(variables, ReadEnvironment()));
 
+    public Task<WorkspaceReviewReport> ReviewWorkspaceAsync(
+        string manifestPath, string? reportDirectory, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? variables = null)
+        => _services.GetRequiredService<WorkspaceControlWorkflow>().ReviewAsync(manifestPath, reportDirectory,
+            cancellationToken, new ProfileLoadOptions(variables, ReadEnvironment()));
+
+    public Task<WorkspaceExecutionReport> ApplyReviewedWorkspaceAsync(
+        string manifestPath, string fingerprint, bool allowModules, bool allowDelete, string? reportDirectory,
+        CancellationToken cancellationToken, IReadOnlyDictionary<string, string>? variables = null)
+        => _services.GetRequiredService<WorkspaceControlWorkflow>().ApplyReviewedAsync(
+            manifestPath, fingerprint, allowModules, allowDelete, reportDirectory, cancellationToken,
+            new ProfileLoadOptions(variables, ReadEnvironment()));
+
     public Task<WorkspaceRollbackReport> RollbackWorkspaceAsync(
         string transactionPath,
         CancellationToken cancellationToken)
@@ -256,6 +269,13 @@ public sealed class WinStateApplication : IAsyncDisposable
                 options,
                 isElevated,
                 cancellationToken);
+
+    public Task<ApplyEngineReport> ApplyReviewedUnifiedAsync(
+        string profilePath, IReadOnlyDictionary<string, string>? variables, string fingerprint,
+        ApplyEngineOptions options, CancellationToken cancellationToken)
+        => _services.GetRequiredService<UnifiedApplyWorkflow>().ApplyReviewedAsync(
+            profilePath, variables, ReadEnvironment(), fingerprint, options,
+            ApplyEngine.IsAdministrator(), cancellationToken);
 
     public Task<ApplyEngineReport> ResumeUnifiedApplyAsync(
         string manifestPath,
