@@ -116,7 +116,7 @@ internal static class WinStateCli
         }
 
         return legacy
-            ? new WinState08Shell(application).RunAsync(demo, cancellationToken)
+            ? new WinState.Cli.WinState08Shell(application).RunAsync(demo, cancellationToken)
             : new ForgeShell(application, variables: invocation.Variables).RunAsync(demo, cancellationToken);
     }
 
