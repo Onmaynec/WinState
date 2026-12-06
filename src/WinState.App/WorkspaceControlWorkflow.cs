@@ -180,6 +180,30 @@ public sealed class WorkspaceControlWorkflow
             ? await BuildActionsAsync(loaded, plan, cancellationToken) : Array.Empty<PlannedAction>());
     }
 
+    internal IReadOnlyList<ResourceObservation> ObserveResources(LoadedProfile profile, WorkspacePlanReport? plan)
+    {
+        var loaded = FromProfile(profile);
+        var resources = loaded.Manifest.Git.Select(item => (Kind: "git", Type: "git.config", Name: item.Key))
+            .Concat(loaded.Manifest.PowerShellModules.Select(item => ("module", "powershell.modules", item.Name)))
+            .Concat(loaded.Manifest.Directories.Select(item => ("directory", "files.managed", ResolveManagedPath(item.Path, loaded.Directory))))
+            .Concat(loaded.Manifest.Files.Select(item => ("file", "files.managed", ResolveManagedPath(item.Path, loaded.Directory))));
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var actions = (plan?.Actions ?? []).GroupBy(action => action.Provider + "\n" + action.Resource, comparer)
+            .ToDictionary(group => group.Key, group => group.First(), comparer);
+        return resources.Select(item =>
+        {
+            var identity = OwnershipKey(item.Kind, item.Name);
+            var resource = new StateResource { ProviderId = WorkspaceExecutor.Id, ResourceType = item.Type,
+                Identity = identity, State = DesiredState.Configured,
+                Properties = new Dictionary<string, StateValue> { ["name"] = StateValue.From(item.Name) } };
+            if (plan is not { IsValid: true } || item.Kind == "git" && !_git.IsSupported || item.Kind == "module" && !_modules.IsSupported)
+                return ResourceObservation.Create(resource, ResourceObservation.Unknown);
+            if (!actions.TryGetValue(item.Type + "\n" + item.Name, out var action)) return ResourceObservation.Create(resource, ResourceObservation.Matched);
+            return ResourceObservation.Create(resource, action.Blocked ? ResourceObservation.Blocked : ResourceObservation.Drift,
+                action.Operation, action.Risk);
+        }).ToArray();
+    }
+
     private static async Task<IReadOnlyList<PlannedAction>> BuildActionsAsync(
         LoadedWorkspaceManifest loaded, WorkspacePlanReport plan, CancellationToken cancellationToken)
     {
@@ -556,6 +580,13 @@ public sealed class WorkspaceControlWorkflow
         }
     }
 
+    private static FileAttributes? ReadAttributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
     private static void PlanDirectories(
         LoadedWorkspaceManifest loaded,
         OwnershipLedger ownership,
@@ -566,7 +597,14 @@ public sealed class WorkspaceControlWorkflow
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = ResolveManagedPath(directory.Path, loaded.Directory);
-            var exists = Directory.Exists(path);
+            var attributes = ReadAttributes(path);
+            if (attributes is { } actual && (actual & FileAttributes.Directory) == 0)
+            {
+                actions.Add(CreateAction("files.managed", "Заблокировано", path, "Высокий", false, false, true,
+                    "file", "directory", "Путь каталога занят файлом."));
+                continue;
+            }
+            var exists = attributes is not null;
             if (IsAbsent(directory.State))
             {
                 if (!exists)
@@ -619,7 +657,14 @@ public sealed class WorkspaceControlWorkflow
         foreach (var file in loaded.Manifest.Files)
         {
             var path = ResolveManagedPath(file.Path, loaded.Directory);
-            var exists = File.Exists(path);
+            var attributes = ReadAttributes(path);
+            if (attributes is { } actual && (actual & FileAttributes.Directory) != 0)
+            {
+                actions.Add(CreateAction("files.managed", "Заблокировано", path, "Высокий", false, false, true,
+                    "directory", "file", "Путь файла занят каталогом."));
+                continue;
+            }
+            var exists = attributes is not null;
             if (IsAbsent(file.State))
             {
                 if (!exists)

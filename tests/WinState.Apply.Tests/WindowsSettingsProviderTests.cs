@@ -267,6 +267,7 @@ public sealed class WindowsSettingsProviderTests
             Set(setting, desired);
             Writes++;
         }
+        public Task<WindowsSettingsCapture> CaptureAsync(CancellationToken token) => Task.FromResult(new WindowsSettingsCapture([], []));
         public Task<WindowsSettingsInventory> GetInventoryAsync(CancellationToken token) =>
             Task.FromResult(new WindowsSettingsInventory(OldScheme, [OldScheme, NewScheme], [], [], ""));
     }

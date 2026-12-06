@@ -72,6 +72,7 @@ internal static class WinStateCli
                 "windows" => await WindowsAsync(application, invocation.Arguments, cancellationToken),
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
+                "snapshot" => await SnapshotAsync(application, invocation, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "profile" => await ProfileAsync(application, invocation, cancellationToken),
                 "workspace" => await WorkspaceAsync(application, invocation, cancellationToken),
@@ -204,14 +205,15 @@ internal static class WinStateCli
     {
         if (arguments.Count < 2)
         {
-            Console.Error.WriteLine("Использование: winstate capture <снимок.yaml> [название профиля]");
+            Console.Error.WriteLine("Использование: winstate capture <снимок.yaml> [название профиля] [--windows-settings]");
             return 2;
         }
 
-        var name = arguments.Count > 2 ? string.Join(' ', arguments.Skip(2)) : null;
+        var settings = arguments.Skip(2).Contains("--windows-settings", StringComparer.OrdinalIgnoreCase);
+        var name = string.Join(' ', arguments.Skip(2).Where(arg => !arg.Equals("--windows-settings", StringComparison.OrdinalIgnoreCase)));
         Console.WriteLine("СОЗДАНИЕ СНИМКА WINSTATE");
         Console.WriteLine(new string('─', 72));
-        var report = await application.CaptureAsync(arguments[1], name, cancellationToken);
+        var report = await application.CaptureAsync(arguments[1], name, cancellationToken, settings);
         Console.WriteLine($"Профиль:             {report.ProfileName}");
         Console.WriteLine($"YAML:                {report.ProfilePath}");
         Console.WriteLine($"Манифест:            {report.ManifestPath}");
@@ -221,14 +223,16 @@ internal static class WinStateCli
         Console.WriteLine($"Записей PATH:        {report.Counts.UserPathEntries + report.Counts.MachinePathEntries}");
         Console.WriteLine($"Пакетов WinGet:      {report.Counts.Packages}");
         Console.WriteLine($"Компонентов Windows: {report.Counts.EnabledFeatures}");
-        Console.WriteLine($"Пропущено секретов:  {report.Counts.SkippedSensitiveValues}");
+        Console.WriteLine($"Пропущено значений:  {report.Counts.SkippedSensitiveValues}");
+        Console.WriteLine($"Windows Settings:    {report.Counts.WindowsSettings}");
+        Console.WriteLine($"Полный сбор:         {report.IsComplete}");
         foreach (var diagnostic in report.Diagnostics)
         {
             Console.WriteLine($"[ВНИМАНИЕ] {diagnostic}");
         }
 
-        Console.WriteLine("[ГОТОВО] Снимок записан атомарно и снабжён проверяемым манифестом.");
-        return 0;
+        Console.WriteLine("[ГОТОВО] Снимок и манифест записаны без перезаписи файлов.");
+        return report.IsComplete ? 0 : 6;
     }
 
     private static async Task<int> DriftAsync(
@@ -256,6 +260,7 @@ internal static class WinStateCli
         Console.WriteLine($"Валидный:          {report.IsValid}");
         Console.WriteLine($"Поддерживается:    {report.IsSupported}");
         Console.WriteLine($"Изменений:         {report.Changes}");
+        Console.WriteLine($"Ресурсы:           совпадают={report.MatchedResources}; drift={report.DriftedResources}; блок={report.BlockedResources}; неизвестно={report.UnknownResources}");
         Console.WriteLine($"Опасных изменений: {report.DestructiveChanges}");
         Console.WriteLine($"Максимальный риск: {report.MaximumRisk}");
         if (report.ReportPath is not null)
@@ -294,6 +299,50 @@ internal static class WinStateCli
 
         Console.WriteLine("[ГОТОВО] Отклонения не обнаружены.");
         return 0;
+    }
+
+    private static async Task<int> SnapshotAsync(WinStateApplication application, CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        switch (args.Count > 1 ? args[1].ToLowerInvariant() : "list")
+        {
+            case "record" when args.Count == 3:
+                var record = await application.RecordSnapshotAsync(args[2], invocation.Variables, token);
+                PrintSnapshot(record, details: false);
+                return !record.IsComplete ? 6 : record.Drift > 0 ? 10 : 0;
+            case "list" when args.Count <= 2:
+                foreach (var item in await application.ListSnapshotsAsync(token)) PrintSnapshot(item, details: false);
+                return 0;
+            case "inspect" when args.Count == 3:
+                PrintSnapshot(await application.ReadSnapshotAsync(args[2], token), details: true);
+                return 0;
+            case "compare" when args.Count is 4 or 5:
+                var comparison = await application.CompareSnapshotsAsync(args[2], args[3], args.Count == 5 ? args[4] : null, token);
+                Console.WriteLine($"Сравнение: {comparison.BeforeId} → {comparison.AfterId}");
+                Console.WriteLine($"Изменений: {comparison.Differences.Count}; без изменений: {comparison.Unchanged}");
+                Console.WriteLine($"Сопоставимо: {comparison.IsConclusive}; изменён профиль: {comparison.ReferenceChanged}; внешние переменные: {comparison.RuntimeVariablesMayDiffer}");
+                foreach (var item in comparison.Differences)
+                    Console.WriteLine($"[{item.Change}] {item.Provider} / {item.Resource}: {item.BeforeStatus ?? "—"} → {item.AfterStatus ?? "—"}");
+                return !comparison.IsConclusive ? 6 : comparison.Differences.Count > 0 ? 10 : 0;
+            case "verify" when args.Count == 3:
+                var verification = await CaptureIntegrity.VerifyAsync(args[2], token);
+                Console.WriteLine($"SHA-256: {verification.ActualSha256}");
+                Console.WriteLine(verification.Matches ? "[ГОТОВО] Контрольная сумма совпадает." : "[ОШИБКА] Контрольная сумма не совпадает.");
+                return verification.Matches ? 0 : 3;
+            default:
+                Console.Error.WriteLine("Использование: winstate snapshot <record <profile>|list|inspect <id>|compare <id1> <id2> [report.json]|verify <snapshot.yaml>>");
+                return 2;
+        }
+    }
+
+    private static void PrintSnapshot(SnapshotRecord record, bool details)
+    {
+        Console.WriteLine($"{record.Id} | {record.CapturedAt:O} | {record.ProfileName} | match={record.Matched} drift={record.Drift} blocked={record.Blocked} unknown={record.Unknown}");
+        if (details)
+        {
+            Console.WriteLine($"Входы SHA-256: {record.ReferenceSha256}; полный: {record.IsComplete}");
+            foreach (var item in record.Resources) Console.WriteLine($"[{item.Status}] {item.Provider} / {item.ResourceType} / {item.Resource}");
+        }
     }
 
     private static async Task<int> ProfileAsync(WinStateApplication application, CliInvocation invocation,
@@ -898,7 +947,11 @@ internal static class WinStateCli
           winstate architecture                     Показать границы модулей
           winstate doctor [--home <путь>]           Проверить конфигурацию и SQLite
           winstate validate <профиль>               Проверить полный YAML-профиль
-          winstate capture <снимок.yaml> [название] Создать безопасный снимок системы
+          winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
+          winstate snapshot record <профиль>       Сохранить историю соответствия ресурсов
+          winstate snapshot list|inspect <id>      История и состав снимков
+          winstate snapshot compare <id1> <id2> [отчёт.json] Сравнить статусы ресурсов
+          winstate snapshot verify <снимок.yaml>   Проверить SHA-256 YAML
           winstate drift <профиль> [отчёт.json]     Найти отклонения без изменений системы
 
         Profile Engine 2.0:

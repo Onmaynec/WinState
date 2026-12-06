@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.4.0 — Windows Settings** · справочник пользователя и разработчика.
+**v1.5.0 — Capture & Drift** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -52,6 +52,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.5.0 | [Capture & Drift](releases/v1.5.0.md) |
 | 1.4.0 | [Windows Settings](releases/v1.4.0.md) |
 | 1.3.0 | [Forge 2.0](releases/v1.3.0.md) |
 | 1.2.0 | [Profile Engine 2.0](releases/v1.2.0.md) |

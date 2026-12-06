@@ -1,0 +1,14 @@
+schemaVersion: 2
+metadata:
+  name: Пример наблюдения Workspace
+  description: Проверка состояния без применения изменений
+settings:
+  strictMode: true
+workspace:
+  directories:
+    - path: .sandbox
+      state: present
+  files:
+    - path: .sandbox/observation.txt
+      state: present
+      content: WinState Capture и Drift

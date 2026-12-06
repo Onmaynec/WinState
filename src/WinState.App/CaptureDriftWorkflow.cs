@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -6,6 +5,7 @@ using WinState.Domain.Planning;
 using WinState.Providers.EnvironmentVariables;
 using WinState.Providers.Features;
 using WinState.Providers.Packages;
+using WinState.Providers.WindowsSettings;
 
 namespace WinState.App;
 
@@ -16,7 +16,10 @@ public sealed record CaptureCounts(
     int MachinePathEntries,
     int Packages,
     int EnabledFeatures,
-    int SkippedSensitiveValues);
+    int SkippedSensitiveValues)
+{
+    public int WindowsSettings { get; init; }
+}
 
 public sealed record CaptureReport(
     string ProfilePath,
@@ -25,7 +28,10 @@ public sealed record CaptureReport(
     DateTimeOffset CapturedAt,
     string Sha256,
     CaptureCounts Counts,
-    IReadOnlyList<string> Diagnostics);
+    IReadOnlyList<string> Diagnostics)
+{
+    public bool IsComplete { get; init; } = true;
+}
 
 public sealed record DriftAction(
     string ActionId,
@@ -49,12 +55,19 @@ public sealed record DriftReport(
     string MaximumRisk,
     IReadOnlyList<DriftAction> Actions,
     IReadOnlyList<string> Diagnostics,
-    string? ReportPath);
+    string? ReportPath)
+{
+    public IReadOnlyList<ResourceObservation> Resources { get; init; } = [];
+    public int MatchedResources => Resources.Count(item => item.Status == ResourceObservation.Matched);
+    public int DriftedResources => Resources.Count(item => item.Status == ResourceObservation.Drift);
+    public int BlockedResources => Resources.Count(item => item.Status == ResourceObservation.Blocked);
+    public int UnknownResources => Resources.Count(item => item.Status == ResourceObservation.Unknown);
+    public string Status => !IsValid ? "invalid" : !IsSupported ? "incomplete" : HasDrift ? "drift" : "matched";
+}
 
 /// <summary>Создаёт безопасный YAML-снимок текущей Windows-конфигурации.</summary>
 public sealed class CaptureWorkflow
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly Regex SafePackageId = new(
         @"^[A-Za-z0-9][A-Za-z0-9._+\-]{1,199}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -70,21 +83,23 @@ public sealed class CaptureWorkflow
     private readonly IEnvironmentStore _environment;
     private readonly IWingetClient _winget;
     private readonly IWindowsFeatureClient _features;
+    private readonly IWindowsSettingsClient? _settings;
 
     public CaptureWorkflow(
         IEnvironmentStore environment,
         IWingetClient winget,
-        IWindowsFeatureClient features)
+        IWindowsFeatureClient features, IWindowsSettingsClient? settings = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _winget = winget ?? throw new ArgumentNullException(nameof(winget));
         _features = features ?? throw new ArgumentNullException(nameof(features));
+        _settings = settings;
     }
 
     public async Task<CaptureReport> ExportAsync(
         string outputPath,
         string? profileName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool includeWindowsSettings = false)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
         {
@@ -103,9 +118,15 @@ public sealed class CaptureWorkflow
             fullPath += ".yaml";
         }
 
+        if (!fullPath.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !fullPath.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Укажите расширение YAML.");
+        var manifestPath = fullPath + ".snapshot.json";
+        SnapshotFiles.RequireNew(fullPath);
+        SnapshotFiles.RequireNew(manifestPath);
         var name = string.IsNullOrWhiteSpace(profileName)
             ? $"Снимок {System.Environment.MachineName}"
             : profileName.Trim();
+        if (!SafeLiteral(name)) throw new ArgumentException("Название снимка содержит неподдерживаемые символы или шаблон.");
         var diagnostics = new List<string>();
         var skippedSensitive = 0;
 
@@ -120,20 +141,42 @@ public sealed class CaptureWorkflow
         userVariables = FilterVariables(userVariables, ref skippedSensitive);
         machineVariables = FilterVariables(machineVariables, ref skippedSensitive);
 
-        var userPath = await ReadPathAsync(EnvironmentScope.User, diagnostics, cancellationToken);
-        var machinePath = await ReadPathAsync(EnvironmentScope.Machine, diagnostics, cancellationToken);
+        var userPath = FilterPaths(await ReadPathAsync(EnvironmentScope.User, diagnostics, cancellationToken), ref skippedSensitive);
+        var machinePath = FilterPaths(await ReadPathAsync(EnvironmentScope.Machine, diagnostics, cancellationToken), ref skippedSensitive);
+        var complete = diagnostics.Count == 0;
         var discoveredPackages = await _winget.ListInstalledAsync(cancellationToken);
         var packages = discoveredPackages
             .Where(IsCapturablePackage)
             .GroupBy(
                 package => $"{package.Source}|{package.Id}",
                 StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(item => item.Version).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
             .Select(group => group.First())
             .OrderBy(package => package.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var skippedPackages = discoveredPackages.Count - packages.Length;
         var features = await _features.ListAsync(cancellationToken);
-        var enabledFeatures = features.Where(feature => feature.Enabled).ToArray();
+        var enabledFeatures = features.Where(feature => feature.Enabled && SafeLiteral(feature.Name)).ToArray();
+        if (features.Count(feature => feature.Enabled) != enabledFeatures.Length)
+        {
+            complete = false;
+            diagnostics.Add("Часть компонентов Windows не представима безопасным YAML.");
+        }
+        var capturedSettings = Array.Empty<WindowsSetting>();
+        if (includeWindowsSettings)
+        {
+            if (_settings is not { IsSupported: true }) throw new PlatformNotSupportedException("Windows Settings недоступен.");
+            var inventory = await _settings.CaptureAsync(cancellationToken);
+            diagnostics.AddRange(inventory.Diagnostics);
+            complete &= inventory.Diagnostics.Count == 0;
+            capturedSettings = inventory.Settings.Where(item => SafeLiteral(item.Key) && SafeLiteral(item.Value) &&
+                (item.FontFace is null || SafeLiteral(item.FontFace))).ToArray();
+            if (capturedSettings.Length != inventory.Settings.Count)
+            {
+                complete = false;
+                diagnostics.Add("Часть Windows Settings не представима безопасным YAML.");
+            }
+        }
 
         if (packages.Length > 0)
         {
@@ -150,7 +193,7 @@ public sealed class CaptureWorkflow
         if (skippedSensitive > 0)
         {
             diagnostics.Add(
-                $"Пропущено потенциально секретных переменных: {skippedSensitive}. Значения не записаны в YAML.");
+                $"Пропущено потенциально секретных или непредставимых переменных/PATH: {skippedSensitive}. Значения не записаны в YAML.");
         }
 
         var capturedAt = DateTimeOffset.UtcNow;
@@ -162,16 +205,10 @@ public sealed class CaptureWorkflow
             userPath,
             machinePath,
             packages,
-            enabledFeatures);
+            enabledFeatures, capturedSettings, includeWindowsSettings);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath) ?? System.Environment.CurrentDirectory);
-        var temporaryPath = fullPath + ".tmp";
-        await File.WriteAllTextAsync(temporaryPath, yaml, new UTF8Encoding(false), cancellationToken);
-        File.Move(temporaryPath, fullPath, true);
-
-        var sha256 = Convert.ToHexString(
-                SHA256.HashData(await File.ReadAllBytesAsync(fullPath, cancellationToken)))
-            .ToLowerInvariant();
+        var yamlBytes = new UTF8Encoding(false).GetBytes(yaml);
+        var sha256 = SnapshotFiles.Sha256(yamlBytes);
         var counts = new CaptureCounts(
             userVariables.Count,
             machineVariables.Count,
@@ -179,11 +216,10 @@ public sealed class CaptureWorkflow
             machinePath.Count,
             packages.Length,
             enabledFeatures.Length,
-            skippedSensitive);
-        var manifestPath = fullPath + ".snapshot.json";
+            skippedSensitive) { WindowsSettings = capturedSettings.Length };
         var manifest = new
         {
-            schemaVersion = 1,
+            schemaVersion = 2,
             product = "WinState",
             version = WinStateApplication.Version,
             profileName = name,
@@ -193,10 +229,13 @@ public sealed class CaptureWorkflow
             userName = System.Environment.UserName,
             sha256,
             counts,
+            isComplete = complete,
             skippedAmbiguousPackages = skippedPackages,
             diagnostics
         };
-        await WriteJsonAtomicallyAsync(manifestPath, manifest, cancellationToken);
+        // Каждый файл публикуется независимо. Неполная пара не проходит snapshot verify.
+        await SnapshotFiles.WriteNewAsync(fullPath, yamlBytes, cancellationToken);
+        await SnapshotFiles.WriteNewAsync(manifestPath, JsonSerializer.SerializeToUtf8Bytes(manifest, SnapshotFiles.JsonOptions), cancellationToken);
 
         return new CaptureReport(
             fullPath,
@@ -205,7 +244,7 @@ public sealed class CaptureWorkflow
             capturedAt,
             sha256,
             counts,
-            diagnostics);
+            diagnostics) { IsComplete = complete };
     }
 
     private async Task<IReadOnlyDictionary<string, string?>> ReadVariablesAsync(
@@ -220,7 +259,7 @@ public sealed class CaptureWorkflow
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
         {
             diagnostics.Add(
-                $"Не удалось прочитать {EnvironmentProfileMapper.ScopeName(scope)} environment: {exception.Message}");
+                $"Не удалось прочитать {EnvironmentProfileMapper.ScopeName(scope)} environment.");
             return new Dictionary<string, string?>();
         }
     }
@@ -237,7 +276,7 @@ public sealed class CaptureWorkflow
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
         {
             diagnostics.Add(
-                $"Не удалось прочитать {EnvironmentProfileMapper.ScopeName(scope)} PATH: {exception.Message}");
+                $"Не удалось прочитать {EnvironmentProfileMapper.ScopeName(scope)} PATH.");
             return Array.Empty<string>();
         }
     }
@@ -256,10 +295,8 @@ public sealed class CaptureWorkflow
 
             var normalized = pair.Key.Replace('-', '_').ToUpperInvariant();
             var value = pair.Value ?? string.Empty;
-            var containsTemplateSyntax = value.Contains("{{", StringComparison.Ordinal)
-                || value.Contains("${", StringComparison.Ordinal);
-            if (containsTemplateSyntax
-                || SensitiveMarkers.Any(marker => normalized.Contains(marker, StringComparison.Ordinal)))
+            if (!SafeLiteral(pair.Key) || !SafeLiteral(value) || pair.Key.Contains('=') ||
+                SensitiveMarkers.Any(marker => normalized.Contains(marker, StringComparison.Ordinal)))
             {
                 skippedSensitive++;
                 continue;
@@ -278,7 +315,8 @@ public sealed class CaptureWorkflow
         return SupportedPackageSources.Contains(source)
             && SafePackageId.IsMatch(id)
             && id.Any(char.IsLetter)
-            && !string.IsNullOrWhiteSpace(package.Version)
+            && SafeLiteral(package.Version) && SafeLiteral(package.Id) && SafeLiteral(package.Source)
+            && !package.Version.Equals("latest", StringComparison.OrdinalIgnoreCase)
             && !package.Version.Equals("Unknown", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -290,10 +328,10 @@ public sealed class CaptureWorkflow
         IReadOnlyList<string> userPath,
         IReadOnlyList<string> machinePath,
         IReadOnlyList<WingetInstalledPackage> packages,
-        IReadOnlyList<WindowsFeatureState> enabledFeatures)
+        IReadOnlyList<WindowsFeatureState> enabledFeatures, IReadOnlyList<WindowsSetting> settings, bool includeSettings)
     {
         var yaml = new StringBuilder();
-        yaml.AppendLine("schemaVersion: 1");
+        yaml.AppendLine(includeSettings ? "schemaVersion: 2" : "schemaVersion: 1");
         yaml.AppendLine();
         yaml.AppendLine("metadata:");
         yaml.AppendLine($"  name: {Quote(profileName)}");
@@ -349,6 +387,7 @@ public sealed class CaptureWorkflow
             }
         }
 
+        if (includeSettings) AppendWindowsSettings(yaml, settings);
         return yaml.ToString();
     }
 
@@ -401,19 +440,55 @@ public sealed class CaptureWorkflow
             .Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace("\t", "\\t", StringComparison.Ordinal)}\"";
 
-    private static async Task WriteJsonAtomicallyAsync(
-        string path,
-        object value,
-        CancellationToken cancellationToken)
+    private static bool SafeLiteral(string value) => !string.IsNullOrWhiteSpace(value) && value == value.Trim() &&
+        !value.Contains("{{", StringComparison.Ordinal) && !value.Contains("${", StringComparison.Ordinal) &&
+        !value.Any(char.IsControl);
+
+    private static IReadOnlyList<string> FilterPaths(IReadOnlyList<string> paths, ref int skipped)
     {
-        var temporaryPath = path + ".tmp";
-        await File.WriteAllTextAsync(
-            temporaryPath,
-            JsonSerializer.Serialize(value, JsonOptions),
-            new UTF8Encoding(false),
-            cancellationToken);
-        File.Move(temporaryPath, path, true);
+        var result = new List<string>();
+        foreach (var path in paths)
+        {
+            // Относительный PATH зависит от cwd; подстановка %VAR% может раскрыть секрет.
+            if (!SafeLiteral(path) || path.Contains('%') || (!Path.IsPathFullyQualified(path) &&
+                !Regex.IsMatch(path, @"^(?:[A-Za-z]:[\\/]|\\\\)"))) { skipped++; continue; }
+            if (!result.Contains(path, StringComparer.OrdinalIgnoreCase)) result.Add(path);
+        }
+        return result;
     }
+
+    private static void AppendWindowsSettings(StringBuilder yaml, IReadOnlyList<WindowsSetting> settings)
+    {
+        yaml.AppendLine();
+        yaml.AppendLine(settings.Count == 0 ? "windowsSettings: {}" : "windowsSettings:");
+        foreach (var group in settings.GroupBy(item => item.Kind).OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var section = group.Key == WindowsSettingsProfile.Font ? "fonts" : group.Key;
+            yaml.AppendLine($"  {section}:");
+            foreach (var setting in group.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                WindowsSettingsProfile.Validate(setting);
+                switch (setting.Kind)
+                {
+                    case WindowsSettingsProfile.Power:
+                        yaml.AppendLine($"    activeScheme: {Quote(setting.Value)}"); break;
+                    case WindowsSettingsProfile.Network:
+                        var parts = setting.Key.Split('/');
+                        yaml.AppendLine($"    - adapterId: {Quote(parts[0])}");
+                        yaml.AppendLine($"      family: {parts[1]}");
+                        yaml.AppendLine($"      metric: {Quote(setting.Value)}"); break;
+                    case WindowsSettingsProfile.Terminal:
+                        yaml.AppendLine($"    - id: {Quote(setting.Key)}");
+                        yaml.AppendLine($"      shell: {setting.Value}");
+                        yaml.AppendLine($"      fontFace: {Quote(setting.FontFace!)}");
+                        yaml.AppendLine($"      fontSize: {setting.FontSize}"); break;
+                    case WindowsSettingsProfile.Font:
+                        yaml.AppendLine($"    - name: {Quote(setting.Key)}"); break;
+                }
+            }
+        }
+    }
+
 }
 
 /// <summary>Преобразует Unified Apply Plan в машинно-читаемый отчёт об отклонениях.</summary>
@@ -434,7 +509,7 @@ public sealed class DriftWorkflow
         string? reportPath,
         CancellationToken cancellationToken)
     {
-        var plan = await _unified.PlanAsync(profilePath, variables, environment, cancellationToken);
+        var plan = await _unified.ObserveAsync(profilePath, variables, environment, cancellationToken);
         var actions = plan.Plan.OrderedActions.Select(action => new DriftAction(
             action.Id,
             action.ProviderId,
@@ -456,27 +531,19 @@ public sealed class DriftWorkflow
             DateTimeOffset.UtcNow,
             plan.Validation.IsValid,
             plan.IsSupported,
-            plan.Validation.IsValid && plan.IsSupported && actions.Length > 0,
+            plan.Validation.IsValid && plan.Observations.Any(item => item.Status is ResourceObservation.Drift or ResourceObservation.Blocked),
             actions.Length,
             destructive,
             plan.Plan.MaximumRisk.ToString(),
             actions,
             diagnostics,
-            null);
+            null) { Resources = plan.Observations };
 
         if (!string.IsNullOrWhiteSpace(reportPath))
         {
             var fullReportPath = Path.GetFullPath(reportPath);
-            Directory.CreateDirectory(
-                Path.GetDirectoryName(fullReportPath) ?? System.Environment.CurrentDirectory);
             report = report with { ReportPath = fullReportPath };
-            var temporaryPath = fullReportPath + ".tmp";
-            await File.WriteAllTextAsync(
-                temporaryPath,
-                JsonSerializer.Serialize(report, JsonOptions),
-                new UTF8Encoding(false),
-                cancellationToken);
-            File.Move(temporaryPath, fullReportPath, true);
+            await SnapshotFiles.WriteNewAsync(fullReportPath, JsonSerializer.SerializeToUtf8Bytes(report, JsonOptions), cancellationToken);
         }
 
         return report;
@@ -484,7 +551,7 @@ public sealed class DriftWorkflow
 
     private static string DisplayResource(PlannedAction action)
     {
-        foreach (var property in new[] { "id", "name", "path", "command" })
+        foreach (var property in new[] { "id", "name", "path" })
         {
             if (action.Resource.Properties.TryGetValue(property, out var value)
                 && !string.IsNullOrWhiteSpace(value.Value))

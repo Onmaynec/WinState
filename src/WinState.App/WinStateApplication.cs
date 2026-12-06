@@ -93,6 +93,7 @@ public sealed class WinStateApplication : IAsyncDisposable
         services.AddSingleton<UnifiedApplyWorkflow>();
         services.AddSingleton<CaptureWorkflow>();
         services.AddSingleton<DriftWorkflow>();
+        services.AddSingleton(provider => new SnapshotHistory(provider.GetRequiredService<UnifiedApplyWorkflow>(), options.HomeDirectory));
         services.AddSingleton(_ => new WorkspaceControlWorkflow(options.HomeDirectory));
         services.AddSingleton(_ => new UpdateBackupRestoreWorkflow(options.HomeDirectory));
         services.AddSingleton<DoctorService>();
@@ -140,9 +141,21 @@ public sealed class WinStateApplication : IAsyncDisposable
     public Task<CaptureReport> CaptureAsync(
         string outputPath,
         string? profileName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool includeWindowsSettings = false)
         => _services.GetRequiredService<CaptureWorkflow>()
-            .ExportAsync(outputPath, profileName, cancellationToken);
+            .ExportAsync(outputPath, profileName, cancellationToken, includeWindowsSettings);
+
+    public Task<SnapshotRecord> RecordSnapshotAsync(string profilePath, IReadOnlyDictionary<string, string>? variables, CancellationToken token)
+        => _services.GetRequiredService<SnapshotHistory>().RecordAsync(profilePath, variables, ReadEnvironment(), token);
+
+    public Task<IReadOnlyList<SnapshotRecord>> ListSnapshotsAsync(CancellationToken token)
+        => _services.GetRequiredService<SnapshotHistory>().ListAsync(token);
+
+    public Task<SnapshotRecord> ReadSnapshotAsync(string id, CancellationToken token)
+        => _services.GetRequiredService<SnapshotHistory>().ReadAsync(id, token);
+
+    public Task<SnapshotComparison> CompareSnapshotsAsync(string before, string after, string? reportPath, CancellationToken token)
+        => _services.GetRequiredService<SnapshotHistory>().CompareAsync(before, after, reportPath, token);
 
     public Task<DriftReport> CheckDriftAsync(
         string profilePath,

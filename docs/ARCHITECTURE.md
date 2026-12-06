@@ -2,7 +2,7 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
-> Текущая версия: **v1.4.0 — Windows Settings**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
+> Текущая версия: **v1.5.0 — Capture & Drift**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
 
 ## Общий pipeline
 

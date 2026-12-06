@@ -3,6 +3,7 @@ using WinState.Core.Profiles;
 using WinState.Providers.EnvironmentVariables;
 using WinState.Providers.Features;
 using WinState.Providers.Packages;
+using WinState.Providers.WindowsSettings;
 using Xunit;
 
 namespace WinState.Apply.Tests;
@@ -94,6 +95,72 @@ public sealed class CaptureWorkflowTests
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Fact]
+    public async Task ExpandedCaptureExportsSettingsAndVerifiesWithoutOverwriting()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "winstate-capture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var output = Path.Combine(root, "snapshot.yaml");
+        var token = CancellationToken.None;
+        try
+        {
+            var environment = new InMemoryEnvironmentStore(new Dictionary<string, string?>
+                { ["EDITOR"] = "code", ["TEMPLATE"] = "${unresolved}", ["WHITESPACE"] = " value " },
+                new Dictionary<string, string?>(), [@"C:\Tools", "${secret:token}", "relative"], []);
+            var workflow = new CaptureWorkflow(environment, new FakeWingetClient(), new FakeFeatureClient(), new FakeSettingsClient());
+            var capture = await workflow.ExportAsync(output, "Settings", token, includeWindowsSettings: true);
+            Assert.Equal(4, capture.Counts.WindowsSettings);
+            Assert.Equal(4, capture.Counts.SkippedSensitiveValues);
+            Assert.True(capture.IsComplete);
+            var yaml = await File.ReadAllTextAsync(output);
+            Assert.Contains("schemaVersion: 2", yaml, StringComparison.Ordinal);
+            Assert.DoesNotContain("unresolved", yaml, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret:token", yaml, StringComparison.Ordinal);
+            var loaded = await new ProfileEngine().LoadAsync(output, token);
+            Assert.True(new ProfileValidator().Validate(loaded.Profile).IsValid);
+            Assert.Equal(4, WindowsSettingsProfile.Load(loaded).Resources.Count);
+            Assert.True((await CaptureIntegrity.VerifyAsync(output, token)).Matches);
+            await Assert.ThrowsAsync<IOException>(() => workflow.ExportAsync(output, "Other", token));
+            Assert.Equal(yaml, await File.ReadAllTextAsync(output));
+            await File.AppendAllTextAsync(output, "# modified\n");
+            Assert.False((await CaptureIntegrity.VerifyAsync(output, token)).Matches);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task VerifyAcceptsLegacyManifestAndRejectsUnsupportedSchema()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "winstate-capture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "old.yaml");
+            await File.WriteAllTextAsync(path, "legacy");
+            var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path)));
+            await File.WriteAllTextAsync(path + ".snapshot.json", System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = 1, product = "WinState", sha256 = sha }));
+            Assert.True((await CaptureIntegrity.VerifyAsync(path, CancellationToken.None)).Matches);
+            await File.WriteAllTextAsync(path + ".snapshot.json", System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = 3, product = "WinState", sha256 = sha }));
+            await Assert.ThrowsAsync<InvalidDataException>(() => CaptureIntegrity.VerifyAsync(path, CancellationToken.None));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private sealed class FakeSettingsClient : IWindowsSettingsClient
+    {
+        public bool IsSupported => true;
+        public Task<WindowsSettingsCapture> CaptureAsync(CancellationToken token) => Task.FromResult(new WindowsSettingsCapture(
+            [new(WindowsSettingsProfile.Power, "active", "381b4222-f694-41f0-9685-ff5bb260df2e"),
+             new(WindowsSettingsProfile.Network, "e2e8cc5a-52a0-4b13-967f-2ad4b9718cf2/IPv4", "automatic"),
+             new(WindowsSettingsProfile.Terminal, "capture-test", "cmd", "Consolas", 12),
+             new(WindowsSettingsProfile.Font, "Consolas (TrueType)", "present")], []));
+        public Task<WindowsSettingsInventory> GetInventoryAsync(CancellationToken token) => throw new NotSupportedException();
+        public string GetTargetIdentity(WindowsSetting setting) => throw new NotSupportedException();
+        public Task<string?> ReadAsync(WindowsSetting setting, CancellationToken token) => throw new NotSupportedException();
+        public Task<bool> IsPowerSchemeAvailableAsync(string id, CancellationToken token) => throw new NotSupportedException();
+        public Task WriteAsync(WindowsSetting setting, string? expected, string? desired, CancellationToken token) => throw new NotSupportedException();
     }
 
     private sealed class FakeWingetClient : IWingetClient

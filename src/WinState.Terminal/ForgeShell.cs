@@ -397,21 +397,57 @@ public sealed class ForgeShell
     private async Task DriftAsync(CancellationToken token)
     {
         Header("Снимки и отклонения");
-        var choice = Choose("Действие", new("drift", "Найти отклонения"), new("capture", "Создать снимок"), Back);
+        var choice = Choose("Действие", new("drift", "Найти отклонения"), new("capture", "Создать YAML-снимок"),
+            new("record", "Записать состояние профиля в историю"), new("history", "История и сравнение"), new("verify", "Проверить YAML-снимок"), Back);
         if (choice == "back") return;
-        if (choice == "capture")
+        if (choice == "record")
+        {
+            var path = await PickProfileAsync(false, token);
+            if (path is null || !Confirm("Сохранить локальные статусы ресурсов в историю без изменения системы?")) return;
+            var record = await _app.RecordSnapshotAsync(path, _variables, token);
+            Pairs(("ID", record.Id), ("Совпадают", record.Matched.ToString()), ("Отклонения", record.Drift.ToString()),
+                ("Блокировано", record.Blocked.ToString()), ("Неизвестно", record.Unknown.ToString()));
+        }
+        else if (choice == "history")
+        {
+            var history = await _app.ListSnapshotsAsync(token);
+            if (history.Count == 0) { Line("История пуста."); Pause(); return; }
+            RenderTable(["ID", "Время", "Профиль", "Совпадают", "Drift", "Блок/неизв."], history.Select(item => new[]
+                { item.Id, item.CapturedAt.ToLocalTime().ToString("g"), item.ProfileName, item.Matched.ToString(), item.Drift.ToString(), $"{item.Blocked}/{item.Unknown}" }));
+            var id = Read("ID для просмотра (пусто — назад):");
+            if (string.IsNullOrWhiteSpace(id)) return;
+            var record = await _app.ReadSnapshotAsync(id.Trim(), token);
+            RenderTable(["Провайдер", "Ресурс", "Статус"], record.Resources.Select(item => new[] { item.Provider, item.Resource, item.Status }));
+            var after = Read("ID второго снимка для сравнения (пусто — назад):");
+            if (!string.IsNullOrWhiteSpace(after))
+            {
+                var comparison = await _app.CompareSnapshotsAsync(record.Id, after.Trim(), null, token);
+                Pairs(("Сопоставимо", comparison.IsConclusive.ToString()), ("Не изменились", comparison.Unchanged.ToString()));
+                RenderTable(["Ресурс", "Изменение", "Было", "Стало"], comparison.Differences.Select(item =>
+                    new[] { item.Resource, item.Change, item.BeforeStatus ?? "—", item.AfterStatus ?? "—" }));
+            }
+        }
+        else if (choice == "verify")
+        {
+            var path = Read("Путь YAML-снимка (пусто — назад):").Trim('"');
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var result = await CaptureIntegrity.VerifyAsync(path, token);
+            Pairs(("SHA-256", result.ActualSha256), ("Целостность", result.Matches ? "Подтверждена" : "Нарушена"));
+        }
+        else if (choice == "capture")
         {
             var path = Read("Путь нового YAML-снимка (пусто — назад):").Trim('"');
             if (string.IsNullOrWhiteSpace(path)) return;
             if (!path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Укажите расширение YAML.");
             path = Path.GetFullPath(path);
-            // Capture заменяет файл; не разрешаем перезапись из нового интерфейса.
+            // Capture не перезаписывает существующие файлы.
             if (File.Exists(path) || File.Exists(path + ".snapshot.json") || File.Exists(path + ".tmp"))
                 throw new InvalidOperationException("Снимок уже существует. Выберите новый путь.");
             var name = Read("Название снимка (пусто — автоматически):");
             if (!Confirm("Экспортировать состояние в указанный локальный файл?")) return;
-            var capture = await _app.CaptureAsync(path, name, token);
+            var settings = Confirm("Добавить Windows Settings (машинно-зависимые GUID, шрифты, фрагменты Terminal)?");
+            var capture = await _app.CaptureAsync(path, name, token, settings);
             Pairs(("Профиль", capture.ProfilePath), ("Манифест", capture.ManifestPath),
                 ("SHA-256", capture.Sha256), ("Пропущено возможных секретов", capture.Counts.SkippedSensitiveValues.ToString()));
             foreach (var diagnostic in capture.Diagnostics) Line(diagnostic);
@@ -433,7 +469,8 @@ public sealed class ForgeShell
             var result = !drift.IsValid ? "Невалидный профиль" : !drift.IsSupported ? "Провайдер недоступен"
                 : drift.HasDrift ? "Обнаружены отклонения" : "Отклонений нет";
             Pairs(("Результат", result), ("Изменений", drift.Changes.ToString()), ("Риск", drift.MaximumRisk),
-                ("Отчёт", drift.ReportPath));
+                ("Отчёт", drift.ReportPath), ("Совпадают", drift.MatchedResources.ToString()),
+                ("Блокировано", drift.BlockedResources.ToString()), ("Неизвестно", drift.UnknownResources.ToString()));
             RenderTable(["Ресурс", "Провайдер", "Действие", "Риск"], drift.Actions.Select(action =>
                 new[] { action.Resource, action.ProviderId, action.Operation, action.Risk }));
             foreach (var diagnostic in drift.Diagnostics) Line(diagnostic);
