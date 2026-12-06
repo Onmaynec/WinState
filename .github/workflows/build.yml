@@ -58,6 +58,7 @@ jobs:
           if ($output -notmatch "packages.winget") { throw "WinGet provider не отображён." }
           if ($output -notmatch "windows.features") { throw "Features provider не отображён." }
           if ($output -notmatch "windows.system") { throw "System Control provider не отображён." }
+          if ($output -notmatch "windows.settings") { throw "Windows Settings provider не отображён." }
           foreach ($section in @("overview", "profiles", "workspace", "drift", "transactions", "doctor")) {
             if ($output -notmatch $section) { throw "Раздел Forge отсутствует: $section" }
           }
@@ -169,6 +170,55 @@ jobs:
           if (-not $safetyExe) { throw "Safety backup текущей установки не создан." }
           $copiedProfile = Get-ChildItem -LiteralPath (Join-Path $stateHome "updates") -Filter keep.yaml -File -Recurse | Select-Object -First 1
           if ($copiedProfile) { throw "Пользовательский profiles был ошибочно скопирован в safety backup." }
+      - name: Проверка Windows Settings
+        shell: pwsh
+        run: |
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate samples/windows-settings/workstation.yaml
+          if ($LASTEXITCODE -ne 0) { throw "Windows Settings: профиль не прошёл validation." }
+          if ($IsWindows) {
+            $stateHome = Join-Path $PWD ".ci-windows-settings"
+            New-Item -ItemType Directory -Path $stateHome -Force | Out-Null
+            $inventoryText = dotnet run --project src/WinState.Cli --configuration Release --no-build -- windows inventory --home $stateHome | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "Windows inventory failed." }
+            $inventory = $inventoryText | ConvertFrom-Json
+            if (-not $inventory.activePowerScheme -or $inventory.activePowerScheme -notin $inventory.powerSchemes) { throw "Power inventory invalid." }
+            if ($inventory.registeredFonts.Count -eq 0) { throw "Font inventory empty." }
+            $id = "ci-" + [Guid]::NewGuid().ToString("N")
+            $profile = Join-Path $stateHome "profile.yaml"
+            # JSON is a valid YAML 1.2 document. Active scheme and existing font are read-only no-ops.
+            $windowsSettings = @{
+              power=@{activeScheme=$inventory.activePowerScheme}
+              fonts=@(@{name=$inventory.registeredFonts[0]})
+              terminal=@(@{id=$id;shell="cmd";fontFace="Consolas";fontSize=12})
+            }
+            # Реальное чтение метрики активного IPv4-адаптера; изменение сети не выполняется.
+            $adapter = Get-NetAdapter | Where-Object Status -eq "Up" | Select-Object -First 1
+            if ($adapter) {
+              $ip = Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore | Select-Object -First 1
+              if ($ip -and ($ip.AutomaticMetric -eq "Enabled" -or ($ip.InterfaceMetric -ge 1 -and $ip.InterfaceMetric -le 9999))) {
+                $metric = if ($ip.AutomaticMetric -eq "Enabled") { "automatic" } else { [string]$ip.InterfaceMetric }
+                $windowsSettings.network = @(@{adapterId=([Guid]$adapter.InterfaceGuid).ToString("D");family="IPv4";metric=$metric})
+              }
+            }
+            @{
+              schemaVersion=2
+              metadata=@{name="Windows Settings CI"}
+              windowsSettings=$windowsSettings
+            } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $profile -Encoding utf8
+            $plan = dotnet run --project src/WinState.Cli --configuration Release --no-build -- profile plan $profile --home $stateHome | Out-String
+            if ($LASTEXITCODE -ne 0 -or $plan -notmatch "Действий: 1") { throw "Expected one terminal action: $plan" }
+            $fragment = Join-Path $inventory.terminalFragmentsDirectory "winstate-$id.json"
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- profile apply $profile --yes --home $stateHome
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fragment)) { throw "Terminal fragment creation failed." }
+            $document = Get-Content -LiteralPath $fragment -Raw | ConvertFrom-Json
+            if ($document.profiles[0].name -ne "WinState: $id" -or $document.profiles[0].font.size -ne 12) { throw "Terminal fragment mismatch." }
+            $plan = dotnet run --project src/WinState.Cli --configuration Release --no-build -- profile plan $profile --home $stateHome | Out-String
+            if ($LASTEXITCODE -ne 0 -or $plan -notmatch "Действий: 0") { throw "Windows Settings not idempotent." }
+            $tx = Get-ChildItem (Join-Path $stateHome "backups/transactions") -Filter transaction.json -File -Recurse | Select-Object -First 1
+            $txid = (Get-Content -LiteralPath $tx.FullName -Raw | ConvertFrom-Json).TransactionId
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- transaction rollback $txid --yes --home $stateHome
+            if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $fragment)) { throw "Terminal rollback failed." }
+          }
       - name: Предварительная проверка Windows providers
         if: runner.os == 'Windows'
         shell: pwsh

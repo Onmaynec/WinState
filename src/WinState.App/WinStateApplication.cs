@@ -10,6 +10,7 @@ using WinState.Providers.EnvironmentVariables;
 using WinState.Providers.Features;
 using WinState.Providers.Packages;
 using WinState.Providers.SystemControl;
+using WinState.Providers.WindowsSettings;
 using WinState.Storage;
 
 namespace WinState.App;
@@ -79,11 +80,14 @@ public sealed class WinStateApplication : IAsyncDisposable
         services.AddSingleton<WindowsFeatureProvider>();
         services.AddSingleton<IWindowsSystemClient>(_ => WindowsSystemClientFactory.Create());
         services.AddSingleton<WindowsSystemProvider>();
+        services.AddSingleton<IWindowsSettingsClient, WindowsSettingsClient>();
+        services.AddSingleton<WindowsSettingsProvider>();
 
         services.AddSingleton<IApplyProviderExecutor, EnvironmentApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor, WingetApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor, WindowsFeatureApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor, WindowsSystemApplyExecutor>();
+        services.AddSingleton<IApplyProviderExecutor, WindowsSettingsApplyExecutor>();
         services.AddSingleton<IApplyProviderExecutor>(provider => provider.GetRequiredService<WorkspaceControlWorkflow>().CreateExecutor());
         services.AddSingleton<ApplyEngine>();
         services.AddSingleton<UnifiedApplyWorkflow>();
@@ -109,6 +113,7 @@ public sealed class WinStateApplication : IAsyncDisposable
             new ProfileLoadOptions(variables, ReadEnvironment()),
             cancellationToken);
         _ = _services.GetRequiredService<WindowsSystemProfileLoader>().Load(loaded);
+        _ = WindowsSettingsProfile.Load(loaded);
         return (loaded, validator.Validate(loaded.Profile));
     }
 
@@ -128,6 +133,7 @@ public sealed class WinStateApplication : IAsyncDisposable
         if (!validation.IsValid)
             throw new InvalidDataException(string.Join("; ", validation.Issues.Select(issue => issue.Message)));
         _ = _services.GetRequiredService<WindowsSystemProfileLoader>().Load(loaded);
+        _ = WindowsSettingsProfile.Load(loaded);
         return loaded;
     }
 
@@ -313,6 +319,9 @@ public sealed class WinStateApplication : IAsyncDisposable
         CancellationToken cancellationToken)
         => _services.GetRequiredService<UnifiedApplyWorkflow>()
             .GetProvidersStatusAsync(cancellationToken);
+
+    public Task<WindowsSettingsInventory> GetWindowsSettingsInventoryAsync(CancellationToken cancellationToken)
+        => _services.GetRequiredService<WindowsSettingsProvider>().GetInventoryAsync(cancellationToken);
 
     public Task<DoctorReport> RunDoctorAsync(CancellationToken cancellationToken)
         => _services.GetRequiredService<DoctorService>().RunAsync(cancellationToken);

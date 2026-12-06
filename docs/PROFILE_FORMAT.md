@@ -189,3 +189,8 @@ features:
 JSON Schema: [`schemas/winstate.schema.json`](../schemas/winstate.schema.json).
 
 Полный пример: [`samples/packages-features/developer-workstation.yaml`](../samples/packages-features/developer-workstation.yaml).
+
+
+## Windows Settings (schemaVersion: 2)
+
+Секция `windowsSettings` включает необязательные `power`, `network`, `terminal` и `fonts`. См. [формат, пример и ограничения Windows Settings](WINDOWS_SETTINGS.md).

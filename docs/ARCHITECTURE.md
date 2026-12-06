@@ -2,7 +2,7 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
-> Текущая версия: **v1.3.0 — Forge 2.0**. Новый frontend использует единый граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
+> Текущая версия: **v1.4.0 — Windows Settings**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
 
 ## Общий pipeline
 
@@ -32,6 +32,7 @@ environment        → Windows environment variables и PATH
 packages.winget    → winget.exe package lifecycle
 windows.features   → dism.exe Optional Features
 windows.system     → Registry, Services, Startup, Scheduled Tasks
+windows.settings   → power, network metric, Terminal fragments, font requirements
 workspace          → Git, PowerShell modules, управляемые файлы и каталоги
 ```
 
@@ -207,6 +208,12 @@ Manifest сохраняет Running до вызова провайдера и ф
 `WinStateApplication` и прикладные workflow строят планы. Для интерактивного применения `PlanReviewFingerprint` фиксирует граф входов профиля и фактические упорядоченные действия (для Workspace — путь, имя и действия с payload). Повторное планирование и проверка отпечатка выполняются до передачи действий движку; проверка фактического состояния самим движком сохраняется.
 
 Прежний Forge/Nexus остаётся доступен через `ui --legacy`, включая обновления. Frontend не создаёт actions, backup payloads, команды DISM/WinGet или SQL.
+
+## Windows Settings
+
+Отдельный `WindowsSettingsProvider` выполняет целевой discovery каждого ресурса. Клиент использует только фиксированные системные команды и собственный каталог фрагментов. План и checkpoint содержат хеш назначения; текущая конфигурация проверяется до и после мутаций, а rollback не перезаписывает внешние изменения. На Linux выполняются валидация и fake-client тесты, но не системные операции.
+
+[Контракт Windows Settings](WINDOWS_SETTINGS.md).
 
 ## Storage
 

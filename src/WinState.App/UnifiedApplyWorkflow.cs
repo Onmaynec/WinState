@@ -9,6 +9,7 @@ using WinState.Providers.EnvironmentVariables;
 using WinState.Providers.Features;
 using WinState.Providers.Packages;
 using WinState.Providers.SystemControl;
+using WinState.Providers.WindowsSettings;
 using WinState.Storage;
 
 namespace WinState.App;
@@ -113,6 +114,24 @@ public sealed class WindowsSystemApplyExecutor : IApplyProviderExecutor
     public Task<RollbackExecutionResult> RollbackAsync(RollbackAction action, ProviderExecutionContext context, CancellationToken cancellationToken) => _provider.RollbackAsync(action, context, cancellationToken);
 }
 
+public sealed class WindowsSettingsApplyExecutor(WindowsSettingsProvider provider) : IApplyProviderExecutor
+{
+    public string ProviderId => provider.Id;
+    public bool IsSupported => provider.IsSupported;
+    public Task ValidateBeforeApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => provider.ValidateBeforeApplyAsync(action, cancellationToken);
+    public Task ValidateCheckpointAsync(PlannedAction action, string backupReference, CancellationToken cancellationToken)
+        => provider.ValidateCheckpointAsync(action, backupReference, cancellationToken);
+    public Task<RollbackPreparationResult> PrepareRollbackAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => provider.PrepareRollbackAsync(action, context, cancellationToken);
+    public Task<ActionExecutionResult> ApplyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => provider.ApplyAsync(action, context, cancellationToken);
+    public Task<VerificationResult> VerifyAsync(PlannedAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => provider.VerifyAsync(action, context, cancellationToken);
+    public Task<RollbackExecutionResult> RollbackAsync(RollbackAction action, ProviderExecutionContext context, CancellationToken cancellationToken)
+        => provider.RollbackAsync(action, context, cancellationToken);
+}
+
 /// <summary>Собирает Environment, WinGet, Optional Features и Windows System Control в одну транзакцию.</summary>
 internal static class ProviderRevalidation
 {
@@ -151,6 +170,7 @@ public sealed class UnifiedApplyWorkflow
     private readonly WingetPackageProvider _wingetProvider;
     private readonly WindowsFeatureProvider _featureProvider;
     private readonly WindowsSystemProvider _systemProvider;
+    private readonly WindowsSettingsProvider _settingsProvider;
     private readonly ApplyEngine _engine;
     private readonly WorkspaceControlWorkflow _workspace;
     private readonly TransactionHistoryStore _history;
@@ -164,6 +184,7 @@ public sealed class UnifiedApplyWorkflow
         WingetPackageProvider wingetProvider,
         WindowsFeatureProvider featureProvider,
         WindowsSystemProvider systemProvider,
+        WindowsSettingsProvider settingsProvider,
         ApplyEngine engine,
         TransactionHistoryStore history, WorkspaceControlWorkflow workspace)
     {
@@ -175,6 +196,7 @@ public sealed class UnifiedApplyWorkflow
         _wingetProvider = wingetProvider ?? throw new ArgumentNullException(nameof(wingetProvider));
         _featureProvider = featureProvider ?? throw new ArgumentNullException(nameof(featureProvider));
         _systemProvider = systemProvider ?? throw new ArgumentNullException(nameof(systemProvider));
+        _settingsProvider = settingsProvider ?? throw new ArgumentNullException(nameof(settingsProvider));
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -204,6 +226,7 @@ public sealed class UnifiedApplyWorkflow
         }
 
         var systemProfile = _systemProfileLoader.Load(loaded);
+        var settings = WindowsSettingsProfile.Load(loaded);
         var actions = new List<PlannedAction>();
         var diagnostics = new List<ProviderDiagnostic>();
         var supported = true;
@@ -268,6 +291,13 @@ public sealed class UnifiedApplyWorkflow
                 actions,
                 diagnostics,
                 cancellationToken);
+        }
+
+        if (settings.Resources.Count > 0)
+        {
+            supported &= await AppendPlanAsync(_settingsProvider, settings,
+                "Windows Settings доступен только в Windows.", providerContext, planningContext,
+                actions, diagnostics, cancellationToken);
         }
 
         if (loaded.Workspace is { HasResources: true })
@@ -479,6 +509,7 @@ public sealed class UnifiedApplyWorkflow
             WingetPackageProvider winget => winget.IsSupported,
             WindowsFeatureProvider features => features.IsSupported,
             WindowsSystemProvider system => system.IsSupported,
+            WindowsSettingsProvider settings => settings.IsSupported,
             _ => true
         };
         if (!supported)
@@ -489,6 +520,10 @@ public sealed class UnifiedApplyWorkflow
 
         var discovery = await provider.DiscoverAsync(providerContext, cancellationToken);
         diagnostics.AddRange(discovery.Diagnostics);
+        // Ошибка discovery не означает отсутствие ресурсов: не строим план установки/удаления из пустого inventory.
+        if (discovery.Diagnostics.Any(diagnostic => !diagnostic.IsWarning ||
+            diagnostic.Code.Contains("failed", StringComparison.OrdinalIgnoreCase)))
+            return false;
         var planned = await provider.PlanAsync(
             desiredState,
             new CurrentProviderState(discovery.Resources),
@@ -499,7 +534,7 @@ public sealed class UnifiedApplyWorkflow
             actions.Add(action);
         }
 
-        return !discovery.Diagnostics.Any(diagnostic => !diagnostic.IsWarning);
+        return !planned.Any(action => action.Operation is ActionType.Unsupported or ActionType.Manual);
     }
 
     private static bool UsesEnvironment(Domain.Profiles.WinStateProfile profile)

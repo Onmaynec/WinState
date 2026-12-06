@@ -518,7 +518,8 @@ public sealed class ForgeShell
     {
         Header("Диагностика");
         var choice = Choose("Действие", new("doctor", "Проверить конфигурацию и SQLite"),
-            new("providers", "Проверить системные провайдеры"), new("paths", "Пути и настройки"), Back);
+            new("providers", "Проверить системные провайдеры"), new("windows", "Инвентаризация Windows Settings"),
+            new("paths", "Пути и настройки"), Back);
         if (choice == "back") return;
         if (choice == "doctor")
         {
@@ -537,6 +538,17 @@ public sealed class ForgeShell
                 ("Пакеты / обновления", $"{report.InstalledPackages} / {report.PackagesWithUpdates}"),
                 ("Компоненты включены / отключены", $"{report.EnabledFeatures} / {report.DisabledFeatures}"));
             foreach (var diagnostic in report.Diagnostics) Line($"{diagnostic.Code}: {diagnostic.Message}");
+        }
+        else if (choice == "windows")
+        {
+            var inventory = await _app.GetWindowsSettingsInventoryAsync(token);
+            Pairs(("Активная схема питания", inventory.ActivePowerScheme),
+                ("Зарегистрированные шрифты", inventory.RegisteredFonts.Count.ToString()),
+                ("Фрагменты Terminal", inventory.TerminalFragmentsDirectory));
+            RenderTable(["Схема питания", "Активна"], inventory.PowerSchemes.Select(id =>
+                new[] { id, id == inventory.ActivePowerScheme ? "Да" : "Нет" }));
+            RenderTable(["Адаптер", "GUID"], inventory.NetworkAdapters.Select(adapter => new[] { adapter.Name, adapter.Id }));
+            Line("Полный список зарегистрированных шрифтов: winstate windows inventory.");
         }
         else
         {

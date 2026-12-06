@@ -513,6 +513,8 @@ public sealed class WingetPackageProvider : IStateProvider, IRollbackProvider
         Directory.CreateDirectory(context.BackupDirectory);
         var package = WingetProfileMapper.FromResource(action.Resource);
         var existing = await _client.GetInstalledAsync(package.Id, package.Source, cancellationToken);
+        if (existing is not null)
+            return new RollbackPreparationResult(false, null, "Package появился после планирования; установка остановлена.");
         var payload = new WingetRollbackPayload
         {
             ActionId = action.Id,
@@ -546,12 +548,20 @@ public sealed class WingetPackageProvider : IStateProvider, IRollbackProvider
                 return new RollbackExecutionResult(true, "Package существовал до транзакции; удаление не требуется.");
             }
 
+            if (payload.ActionId != action.ActionId)
+                return new RollbackExecutionResult(false, "Checkpoint принадлежит другому действию.");
+            var installed = await _client.GetInstalledAsync(payload.Package.Id, payload.Package.Source, cancellationToken);
+            if (installed is null)
+                return new RollbackExecutionResult(true, "Package уже отсутствует.");
+            if (!payload.Package.Version.Equals("latest", StringComparison.OrdinalIgnoreCase)
+                && !payload.Package.Version.Equals(installed.Version, StringComparison.OrdinalIgnoreCase))
+                return new RollbackExecutionResult(false, "Версия package изменилась вне транзакции; откат остановлен.");
             var result = await _client.UninstallAsync(payload.Package, cancellationToken);
-            return new RollbackExecutionResult(
-                result.Succeeded,
-                result.Succeeded
-                    ? $"Установленный транзакцией package {payload.Package.Id} удалён."
-                    : result.Message);
+            if (!result.Succeeded) return new RollbackExecutionResult(false, result.Message);
+            var absent = await _client.GetInstalledAsync(payload.Package.Id, payload.Package.Source, cancellationToken) is null;
+            return new RollbackExecutionResult(absent, absent
+                ? $"Установленный транзакцией package {payload.Package.Id} удалён."
+                : "Отсутствие package после удаления не подтверждено.");
         }
         catch (Exception exception) when (exception is IOException
             or InvalidDataException
@@ -594,6 +604,9 @@ public sealed class WingetPackageProvider : IStateProvider, IRollbackProvider
         var availableVersion = Property(current, "availableVersion");
         var exactUpgrade = !package.Version.Equals("latest", StringComparison.OrdinalIgnoreCase)
             && !installedVersion.Equals(package.Version, StringComparison.OrdinalIgnoreCase);
+        if (exactUpgrade && !package.AllowUpgrade)
+            return CreateAction(desired, ActionType.Unsupported, RiskLevel.None, false, false,
+                $"Package '{package.Id}' имеет версию {installedVersion}, требуется {package.Version}; allowUpgrade=false запрещает замену.");
         var latestUpgrade = package.Version.Equals("latest", StringComparison.OrdinalIgnoreCase)
             && package.AllowUpgrade
             && !string.IsNullOrWhiteSpace(availableVersion)
@@ -603,6 +616,16 @@ public sealed class WingetPackageProvider : IStateProvider, IRollbackProvider
             return null;
         }
 
+        // Обновление latest привязано к увиденной доступной версии, а не к будущей latest.
+        // В том числе VerifyAsync проверяет именно эту версию.
+        if (latestUpgrade)
+        {
+            var properties = new Dictionary<string, StateValue>(desired.Properties, StringComparer.OrdinalIgnoreCase)
+            {
+                ["version"] = StateValue.From(availableVersion)
+            };
+            desired = desired with { Properties = properties };
+        }
         return CreateAction(
             desired,
             ActionType.Update,

@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.3.0 — Forge 2.0** · справочник пользователя и разработчика.
+**v1.4.0 — Windows Settings** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -25,6 +25,7 @@
 |---|---|
 | [Environment Provider](ENVIRONMENT_PROVIDER.md) | Переменные User/Machine и PATH |
 | [Пакеты и компоненты Windows](PACKAGES_FEATURES.md) | WinGet, DISM, ограничения отката |
+| [Windows Settings](WINDOWS_SETTINGS.md) | Питание, метрика адаптера, Terminal и шрифты |
 | [Windows System Control](SYSTEM_CONTROL.md) | Реестр, службы, автозагрузка и задачи |
 | [Workspace Control](WORKSPACE_CONTROL.md) | Git, модули PowerShell, файлы, каталоги и ownership |
 | [Capture и Drift](CAPTURE_DRIFT.md) | Снимки, проверка отклонений и отчётность |
@@ -51,6 +52,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.4.0 | [Windows Settings](releases/v1.4.0.md) |
 | 1.3.0 | [Forge 2.0](releases/v1.3.0.md) |
 | 1.2.0 | [Profile Engine 2.0](releases/v1.2.0.md) |
 | 1.1.0 | [Transaction Engine 2.0](releases/v1.1.0.md) |

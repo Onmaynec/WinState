@@ -69,6 +69,7 @@ internal static class WinStateCli
             {
                 "ui" => await UiAsync(application, invocation, cancellationToken),
                 "doctor" => await DoctorAsync(application, cancellationToken),
+                "windows" => await WindowsAsync(application, invocation.Arguments, cancellationToken),
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
@@ -94,7 +95,8 @@ internal static class WinStateCli
             or InvalidOperationException
             or PlatformNotSupportedException
             or JsonException
-            or WinState.Domain.Providers.ProcessTerminationException)
+            or WinState.Domain.Providers.ProcessTerminationException
+            or System.ComponentModel.Win32Exception)
         {
             Console.Error.WriteLine($"[ОШИБКА] {exception.Message}");
             return 4;
@@ -118,6 +120,22 @@ internal static class WinStateCli
         return legacy
             ? new WinState.Cli.WinState08Shell(application).RunAsync(demo, cancellationToken)
             : new ForgeShell(application, variables: invocation.Variables).RunAsync(demo, cancellationToken);
+    }
+
+    private static async Task<int> WindowsAsync(WinStateApplication application,
+        IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    {
+        if (arguments.Count != 2 || !arguments[1].Equals("inventory", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("Использование: winstate windows inventory");
+            return 2;
+        }
+        var report = await application.GetWindowsSettingsInventoryAsync(cancellationToken);
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions
+        {
+            WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }));
+        return 0;
     }
 
     private static async Task<int> DoctorAsync(WinStateApplication application, CancellationToken cancellationToken)
@@ -869,7 +887,7 @@ internal static class WinStateCli
     private static void PrintHelp()
     {
         Console.WriteLine("""
-        WINSTATE 1.3
+        WINSTATE 1.4
         Управление конфигурацией Windows и рабочего окружения как кодом.
 
         Основные команды:
@@ -911,6 +929,7 @@ internal static class WinStateCli
           winstate transaction acknowledge <id> --yes  Закрыть после ручной проверки (без мутаций)
 
         Система и восстановление:
+          winstate windows inventory                Схемы питания, GUID адаптеров, шрифты, Terminal (JSON)
           winstate environment status               Показать состояние Environment Provider
           winstate environment plan <профиль>       Построить безопасный план
           winstate environment apply <профиль>      Применить план с --yes

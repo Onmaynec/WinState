@@ -130,10 +130,10 @@ internal sealed class ProfileGraphLoader
     [
         "schemaVersion", "metadata", "settings", "variables", "extends", "includes",
         "modules", "overlays", "secrets", "environment", "packages", "features",
-        "registry", "services", "startup", "tasks", "workspace"
+        "registry", "services", "startup", "tasks", "workspace", "windowsSettings"
     ];
     private static readonly string[] ResourceFields =
-        ["metadata", "settings", "environment", "packages", "features", "registry", "services", "startup", "tasks", "workspace"];
+        ["metadata", "settings", "environment", "packages", "features", "registry", "services", "startup", "tasks", "workspace", "windowsSettings"];
 
     private readonly Dictionary<string, Source> _sources = new(PathComparer);
     private readonly HashSet<string> _active = new(PathComparer);
@@ -387,8 +387,8 @@ internal sealed class ProfileGraphLoader
     {
         if (version == 1)
         {
-            if (new[] { "modules", "overlays", "secrets", "workspace" }.Any(key => Get(map, key) is not null))
-                throw new InvalidDataException("modules/overlays/secrets/workspace требуют schemaVersion: 2.");
+            if (new[] { "modules", "overlays", "secrets", "workspace", "windowsSettings" }.Any(key => Get(map, key) is not null))
+                throw new InvalidDataException("modules/overlays/secrets/workspace/windowsSettings требуют schemaVersion: 2.");
             return;
         }
         Keys(map, overlay ? ResourceFields : ProfileFields, "profile");
@@ -409,6 +409,15 @@ internal sealed class ProfileGraphLoader
         ValidateSequence(Get(map, "services"), ["name", "state", "startMode", "dependsOn"], "services");
         ValidateSequence(Get(map, "startup"), ["name", "scope", "state", "command", "dependsOn"], "startup");
         ValidateSequence(Get(map, "tasks"), ["name", "state", "schedule", "time", "runLevel", "command", "arguments", "dependsOn"], "tasks");
+        if (Get(map, "windowsSettings") is { } settings)
+        {
+            var windows = Mapping(settings, "windowsSettings");
+            Keys(windows, ["power", "network", "terminal", "fonts"], "windowsSettings");
+            ValidateMap(Get(windows, "power"), ["activeScheme"], "windowsSettings.power");
+            ValidateSequence(Get(windows, "network"), ["adapterId", "family", "metric"], "windowsSettings.network");
+            ValidateSequence(Get(windows, "terminal"), ["id", "shell", "fontFace", "fontSize"], "windowsSettings.terminal");
+            ValidateSequence(Get(windows, "fonts"), ["name"], "windowsSettings.fonts");
+        }
         if (Get(map, "workspace") is { } work)
         {
             var workspace = Mapping(work, "workspace");
