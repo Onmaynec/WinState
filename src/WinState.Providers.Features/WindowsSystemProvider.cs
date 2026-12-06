@@ -529,6 +529,7 @@ public sealed class WindowsSystemClient : IWindowsSystemClient
         cancellationToken.ThrowIfCancellationRequested();
         // Task Scheduler COM возвращает HRESULT: только точное отсутствие файла/пути считается missing.
         // schtasks /Query возвращает одинаковый код для отсутствия и отказа в доступе.
+        // CLR отображает ERROR_FILE_NOT_FOUND/ERROR_PATH_NOT_FOUND в IOException, не всегда COMException.
         object? service = null, folder = null, task = null;
         try
         {
@@ -544,7 +545,7 @@ public sealed class WindowsSystemClient : IWindowsSystemClient
                 folder = ((dynamic)service).GetFolder(separator == 0 ? "\\" : path[..separator]);
                 task = ((dynamic)folder!).GetTask(path[(separator + 1)..]);
             }
-            catch (COMException exception) when ((uint)exception.HResult is 0x80070002 or 0x80070003)
+            catch (Exception exception) when ((uint)exception.HResult is 0x80070002 or 0x80070003)
             {
                 return Task.FromResult(new ScheduledTaskSnapshot(false, null));
             }

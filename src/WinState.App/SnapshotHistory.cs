@@ -8,6 +8,7 @@ public sealed record SnapshotRecord(int SchemaVersion, string Id, DateTimeOffset
     string ProfileName, string ProfileKey, string ReferenceSha256, bool UsesRuntimeVariables,
     bool IsComplete, IReadOnlyList<ResourceObservation> Resources)
 {
+    public IReadOnlyList<string> DiagnosticCodes { get; init; } = [];
     public int Matched => Resources.Count(resource => resource.Status == ResourceObservation.Matched);
     public int Drift => Resources.Count(resource => resource.Status == ResourceObservation.Drift);
     public int Blocked => Resources.Count(resource => resource.Status == ResourceObservation.Blocked);
@@ -41,7 +42,8 @@ public sealed class SnapshotHistory(UnifiedApplyWorkflow workflow, string homeDi
         var record = new SnapshotRecord(1, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, WinStateApplication.Version,
             plan.Loaded.Profile.Metadata.Name, profileKey, reference,
             (variables?.Count ?? 0) > 0 || environment.Keys.Any(key => key.StartsWith("WINSTATE_VAR_", StringComparison.OrdinalIgnoreCase)),
-            plan.IsSupported && !plan.Observations.Any(item => item.Status is ResourceObservation.Unknown or ResourceObservation.Blocked), plan.Observations);
+            plan.IsSupported && !plan.Observations.Any(item => item.Status is ResourceObservation.Unknown or ResourceObservation.Blocked), plan.Observations)
+        { DiagnosticCodes = plan.Diagnostics.Select(item => item.Code).Distinct(StringComparer.Ordinal).OrderBy(code => code, StringComparer.Ordinal).ToArray() };
         Validate(record, record.Id);
         var payload = JsonSerializer.SerializeToUtf8Bytes(record, PayloadOptions);
         using var buffer = new MemoryStream();

@@ -338,6 +338,7 @@ internal static class WinStateCli
     private static void PrintSnapshot(SnapshotRecord record, bool details)
     {
         Console.WriteLine($"{record.Id} | {record.CapturedAt:O} | {record.ProfileName} | match={record.Matched} drift={record.Drift} blocked={record.Blocked} unknown={record.Unknown}");
+        foreach (var code in record.DiagnosticCodes) Console.WriteLine($"[ДИАГНОСТИКА] {code}");
         if (details)
         {
             Console.WriteLine($"Входы SHA-256: {record.ReferenceSha256}; полный: {record.IsComplete}");

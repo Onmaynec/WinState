@@ -277,7 +277,10 @@ jobs:
               state: absent
           "@ | Set-Content -LiteralPath $profile -Encoding utf8
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- snapshot record $profile --home $stateHome
-          if ($LASTEXITCODE -ne 0) { throw 'Не подтверждено состояние System Control.' }
+          if ($LASTEXITCODE -ne 0) {
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- drift $profile --home $stateHome
+            throw 'Не подтверждено состояние System Control.'
+          }
           $record = Get-ChildItem (Join-Path $stateHome 'snapshots/history') -Filter *.json -File | Select-Object -First 1
           $state = (Get-Content -LiteralPath $record.FullName -Raw | ConvertFrom-Json).snapshot
           if (-not $state.isComplete -or $state.matched -ne 4 -or @($state.resources).Count -ne 4) { throw 'Не все ресурсы System Control наблюдались.' }

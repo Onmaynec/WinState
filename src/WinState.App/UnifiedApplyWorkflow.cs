@@ -553,15 +553,39 @@ public sealed class UnifiedApplyWorkflow
                 ResourceObservation.Append(observations, desiredState.Resources, null);
                 return false;
             }
-            var planned = await provider.PlanAsync(desiredState, new CurrentProviderState(discovery.Resources),
-                planningContext, cancellationToken);
+            var current = new CurrentProviderState(discovery.Resources);
+            // Целевые Windows-провайдеры читают каждый ресурс отдельно. Ошибка одной задачи/метрики
+            // не должна превращать уже доступные соседние ресурсы в неизвестные.
+            if (observations is not null && provider is (WindowsSystemProvider or WindowsSettingsProvider))
+            {
+                var complete = true;
+                foreach (var resource in desiredState.Resources)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var result = await provider.PlanAsync(new DesiredProviderState([resource]), current, planningContext, cancellationToken);
+                        ResourceObservation.Append(observations, [resource], result);
+                        foreach (var action in result) actions.Add(action);
+                        complete &= !result.Any(action => action.Operation is ActionType.Manual or ActionType.Unsupported);
+                    }
+                    catch (Exception exception) when (IsObservationFailure(exception))
+                    {
+                        diagnostics.Add(ObservationDiagnostic(provider.Id, exception));
+                        ResourceObservation.Append(observations, [resource], null);
+                        complete = false;
+                    }
+                }
+                return complete;
+            }
+            var planned = await provider.PlanAsync(desiredState, current, planningContext, cancellationToken);
             ResourceObservation.Append(observations, desiredState.Resources, planned);
             foreach (var action in planned) actions.Add(action);
             return !planned.Any(action => action.Operation is ActionType.Unsupported or ActionType.Manual);
         }
         catch (Exception exception) when (observations is not null && IsObservationFailure(exception))
         {
-            diagnostics.Add(new ProviderDiagnostic(provider.Id + ".observation.failed", "Не удалось прочитать состояние провайдера."));
+            diagnostics.Add(ObservationDiagnostic(provider.Id, exception));
             ResourceObservation.Append(observations, desiredState.Resources, null);
             return false;
         }
@@ -569,7 +593,14 @@ public sealed class UnifiedApplyWorkflow
 
     private static bool IsObservationFailure(Exception exception) => exception is IOException or UnauthorizedAccessException or
         InvalidDataException or InvalidOperationException or PlatformNotSupportedException or JsonException or
-        System.ComponentModel.Win32Exception or ProcessTerminationException;
+        System.ComponentModel.Win32Exception or ProcessTerminationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException;
+
+    private static ProviderDiagnostic ObservationDiagnostic(string provider, Exception exception)
+    {
+        var root = exception.GetBaseException();
+        return new ProviderDiagnostic(provider + ".observation.failed",
+            $"Ошибка чтения ({root.GetType().Name}, HRESULT 0x{(uint)root.HResult:x8}).");
+    }
 
     private static bool UsesEnvironment(Domain.Profiles.WinStateProfile profile)
         => profile.Environment.User.Count > 0
