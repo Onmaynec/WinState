@@ -191,15 +191,27 @@ jobs:
               fonts=@(@{name=$inventory.registeredFonts[0]})
               terminal=@(@{id=$id;shell="cmd";fontFace="Consolas";fontSize=12})
             }
-            # Реальное чтение метрики активного IPv4-адаптера; изменение сети не выполняется.
-            $adapter = Get-NetAdapter | Where-Object Status -eq "Up" | Select-Object -First 1
-            if ($adapter) {
-              $ip = Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore | Select-Object -First 1
-              if ($ip -and ($ip.AutomaticMetric -eq "Enabled" -or ($ip.InterfaceMetric -ge 1 -and $ip.InterfaceMetric -le 9999))) {
-                $metric = if ($ip.AutomaticMetric -eq "Enabled") { "automatic" } else { [string]$ip.InterfaceMetric }
-                $windowsSettings.network = @(@{adapterId=([Guid]$adapter.InterfaceGuid).ToString("D");family="IPv4";metric=$metric})
-              }
+            # Выбираем интерфейс из ActiveStore, а не первый подключённый адаптер:
+            # на runner адаптер может не иметь IPv4, либо иметь только IPv6.
+            $adapters = @(Get-NetAdapter -IncludeHidden)
+            $interfaces = @(Get-NetIPInterface -PolicyStore ActiveStore)
+            $selectedNetwork = $null
+            foreach ($ip in $interfaces) {
+              $family = [string]$ip.AddressFamily
+              if ($family -notin @("IPv4", "IPv6")) { continue }
+              if ($ip.AutomaticMetric -ne "Enabled" -and
+                  ($ip.AutomaticMetric -ne "Disabled" -or $ip.InterfaceMetric -lt 1 -or $ip.InterfaceMetric -gt 9999)) { continue }
+              $matching = @($adapters | Where-Object { $_.ifIndex -eq $ip.InterfaceIndex -and $_.InterfaceGuid })
+              if ($matching.Count -ne 1) { continue }
+              $guid = ([Guid]$matching[0].InterfaceGuid).ToString("D")
+              if ($guid -notin $inventory.networkAdapters.id) { continue }
+              $metric = if ($ip.AutomaticMetric -eq "Enabled") { "automatic" } else { [string]$ip.InterfaceMetric }
+              $selectedNetwork = @{adapterId=$guid;family=$family;metric=$metric}
+              break
             }
+            if (-not $selectedNetwork) { throw "No usable IP interface for read-only Windows Settings CI." }
+            $windowsSettings.network = @($selectedNetwork)
+            Write-Host "Read-only network metric: $($selectedNetwork.family) $($selectedNetwork.adapterId)"
             @{
               schemaVersion=2
               metadata=@{name="Windows Settings CI"}
