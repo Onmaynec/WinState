@@ -306,6 +306,7 @@ jobs:
           if ($LASTEXITCODE -ne 10) { throw 'Не обнаружено восстановление соответствия.' }
           $changes = Get-Content -LiteralPath $comparison -Raw | ConvertFrom-Json
           if (-not $changes.isConclusive -or @($changes.differences).Count -ne 2 -or @($changes.differences | Where-Object change -ne 'resolved').Count -ne 0) { throw 'Некорректное сравнение.' }
+          exit 0 # Код 10 у compare ожидаем и проверен выше.
       - name: Вертикальная проверка Capture и Drift
         if: runner.os == 'Windows'
         shell: pwsh
