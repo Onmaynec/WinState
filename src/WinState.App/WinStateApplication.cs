@@ -36,6 +36,8 @@ public sealed class WinStateApplication : IAsyncDisposable
 
     public WinStateOptions Options { get; }
 
+    public OfflineCache Cache => new(Options.HomeDirectory);
+
     public bool IsEnvironmentProviderSupported
         => _services.GetRequiredService<EnvironmentWorkflow>().IsSupported;
 

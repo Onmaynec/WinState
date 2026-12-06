@@ -47,6 +47,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля packages/features не пройдена." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate samples/system-control/safe-workstation.yaml
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля System Control не пройдена." }
+      - name: Проверка Portable Environment
+        shell: pwsh
+        run: |
+          $stateHome = Join-Path $PWD ".ci-portable"
+          New-Item -ItemType Directory -Path $stateHome | Out-Null
+          $zip = Join-Path $stateHome "bundle.zip"
+          $dest = Join-Path $stateHome "relocated"
+          function Invoke-Portable {
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- @args --home $stateHome
+            if ($LASTEXITCODE -ne 0) { throw "Portable CLI failed: $args" }
+          }
+          Invoke-Portable bundle pack samples/portable-environment/profile.yaml $zip
+          Invoke-Portable bundle inspect $zip
+          Invoke-Portable bundle verify $zip
+          Invoke-Portable bundle unpack $zip $dest
+          $profile = Join-Path $dest "profile.yaml"
+          if (-not (Test-Path (Join-Path $dest "assets/advanced.txt"))) { throw "Inactive dependency missing." }
+          if (Test-Path (Join-Path $dest ".sandbox")) { throw "Bundle import mutated workspace." }
+          Invoke-Portable validate $profile --var edition=advanced
+          $artifact = Join-Path $dest "assets/advanced.txt"
+          $sha = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash
+          Invoke-Portable cache add $artifact $sha
+          Invoke-Portable cache list
+          Invoke-Portable cache verify $sha
+          $copy = Join-Path $stateHome "artifact.txt"
+          Invoke-Portable cache get $sha $copy
+          if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -cne $sha) { throw "Cache export mismatch." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- bundle unpack $zip $dest --home $stateHome
+          if ($LASTEXITCODE -eq 0) { throw "Existing destination was accepted." }
+          exit 0
       - name: Проверка Forge 2.0
         shell: pwsh
         run: |
@@ -59,7 +89,7 @@ jobs:
           if ($output -notmatch "windows.features") { throw "Features provider не отображён." }
           if ($output -notmatch "windows.system") { throw "System Control provider не отображён." }
           if ($output -notmatch "windows.settings") { throw "Windows Settings provider не отображён." }
-          foreach ($section in @("overview", "profiles", "workspace", "drift", "transactions", "doctor")) {
+          foreach ($section in @("overview", "profiles", "workspace", "drift", "transactions", "doctor", "portable")) {
             if ($output -notmatch $section) { throw "Раздел Forge отсутствует: $section" }
           }
           if (Test-Path $stateHome) { throw "Forge demo создал состояние." }
