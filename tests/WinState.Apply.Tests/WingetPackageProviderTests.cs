@@ -50,6 +50,23 @@ public sealed class WingetPackageProviderTests
         Assert.Equal(ActionType.Update, action.Operation);
         Assert.False(action.SupportsRollback);
         Assert.Equal(RiskLevel.Medium, action.Risk);
+        Assert.Equal("2.50.0", WingetProfileMapper.FromResource(action.Resource).Version);
+        var applied = await provider.ApplyAsync(action, new ProviderExecutionContext("test", false, Path.GetTempPath()), CancellationToken.None);
+        Assert.Equal(ActionStatus.Succeeded, applied.Status);
+        Assert.True((await provider.VerifyAsync(action, new ProviderExecutionContext("test", false, Path.GetTempPath()), CancellationToken.None)).IsMatch);
+
+    }
+
+    [Fact]
+    public async Task ExactVersionWithUpgradeDisabledIsBlocked()
+    {
+        var provider = new WingetPackageProvider(new FakeWingetClient(
+            [new WingetInstalledPackage("Git.Git", "2.40.0", "2.50.0", "winget")]));
+        var discovery = await provider.DiscoverAsync(new ProviderContext("test", false, ""), CancellationToken.None);
+        var package = new WingetPackageProfile { Id = "Git.Git", Version = "2.50.0", AllowUpgrade = false };
+        var actions = await provider.PlanAsync(new DesiredProviderState([WingetProfileMapper.CreateResource(package)]),
+            new CurrentProviderState(discovery.Resources), new PlanningContext(false, false, "test"), CancellationToken.None);
+        Assert.Equal(ActionType.Unsupported, Assert.Single(actions).Operation);
     }
 
     [Fact]

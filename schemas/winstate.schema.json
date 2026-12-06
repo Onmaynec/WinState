@@ -660,11 +660,17 @@
                 "items": {
                   "type": "object"
                 }
+              },
+              "windowsSettings": {
+                "$ref": "#/$defs/windowsSettings"
               }
             }
           }
         }
       }
+    },
+    "windowsSettings": {
+      "$ref": "#/$defs/windowsSettings"
     }
   },
   "$defs": {
@@ -796,6 +802,99 @@
           "$ref": "#/$defs/stringMap"
         }
       }
+    },
+    "windowsSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "power": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "activeScheme"
+          ],
+          "properties": {
+            "activeScheme": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "adapterId",
+              "family",
+              "metric"
+            ],
+            "properties": {
+              "adapterId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "metric": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        "terminal": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "shell": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fontFace": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fontSize": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -828,6 +927,11 @@
             {
               "required": [
                 "overlays"
+              ]
+            },
+            {
+              "required": [
+                "windowsSettings"
               ]
             }
           ]

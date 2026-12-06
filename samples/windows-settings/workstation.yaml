@@ -1,0 +1,21 @@
+schemaVersion: 2
+metadata:
+  name: Windows Settings — рабочий терминал
+  description: Создаёт отдельный профиль Windows Terminal, не изменяя settings.json.
+variables:
+  terminalFont: Cascadia Mono
+windowsSettings:
+  terminal:
+    - id: workstation
+      shell: powershell
+      fontFace: "{{terminalFont}}"
+      fontSize: 13
+  # Дополнительные секции включайте только после winstate windows inventory.
+  # power:
+  #   activeScheme: 381b4222-f694-41f0-9685-ff5bb260df2e
+  # network:
+  #   - adapterId: <GUID существующего адаптера>
+  #     family: IPv4
+  #     metric: automatic
+  # fonts:
+  #   - name: Consolas (TrueType)

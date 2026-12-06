@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" />
+    <InternalsVisibleTo Include="WinState.Apply.Tests" />
   </ItemGroup>
 </Project>
