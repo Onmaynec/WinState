@@ -8,6 +8,7 @@ using WinState.Domain.Configuration;
 using WinState.Domain.Planning;
 using WinState.Domain.Providers;
 using WinState.Domain.Resources;
+using WinState.Domain.Security;
 
 namespace WinState.App;
 
@@ -582,6 +583,7 @@ public sealed class WorkspaceControlWorkflow
 
     private static FileAttributes? ReadAttributes(string path)
     {
+        SafePaths.RejectLinks(path);
         try { return File.GetAttributes(path); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
@@ -718,6 +720,7 @@ public sealed class WorkspaceControlWorkflow
             return await _git.ReadGlobalAsync(resource, cancellationToken);
         if (provider == "powershell.modules")
             return await _modules.ReadInstalledVersionAsync(resource, cancellationToken);
+        SafePaths.RejectLinks(resource);
         if (operation.Contains("каталог", StringComparison.OrdinalIgnoreCase))
             return Directory.Exists(resource) ? "exists" : null;
         return File.Exists(resource) ? await FileSha256Async(resource, cancellationToken) : null;
@@ -771,6 +774,7 @@ public sealed class WorkspaceControlWorkflow
         CancellationToken cancellationToken)
     {
         var ownershipKey = OwnershipKeyForAction(action);
+        if (action.Provider == "files.managed") SafePaths.RejectLinks(action.Resource);
         if (action.Provider == "git.config")
         {
             if (action.Destructive)
@@ -813,6 +817,7 @@ public sealed class WorkspaceControlWorkflow
     {
         cancellationToken.ThrowIfCancellationRequested();
         bool match;
+        if (action.Provider == "files.managed") SafePaths.RejectLinks(action.Resource);
         if (action.Provider == "git.config")
             match = string.Equals(await _git.ReadGlobalAsync(action.Resource, cancellationToken), action.Desired, StringComparison.Ordinal);
         else if (action.Provider == "powershell.modules")
@@ -871,6 +876,7 @@ public sealed class WorkspaceControlWorkflow
         CancellationToken cancellationToken)
     {
         var ownershipKey = OwnershipKeyForTransactionEntry(entry);
+        if (entry.Provider == "files.managed") SafePaths.RejectLinks(entry.Resource);
         if (entry.Provider == "git.config")
         {
             if (entry.Existed)
@@ -902,6 +908,7 @@ public sealed class WorkspaceControlWorkflow
             {
                 if (string.IsNullOrWhiteSpace(entry.BackupPath) || !File.Exists(entry.BackupPath))
                     throw new IOException("Резервная копия файла не найдена.");
+                SafePaths.RejectLinks(entry.BackupPath);
                 var backupBytes = await File.ReadAllBytesAsync(entry.BackupPath, cancellationToken);
                 if (entry.BackupSha256 is not null
                     && !string.Equals(Sha256(backupBytes), entry.BackupSha256, StringComparison.OrdinalIgnoreCase))
@@ -934,6 +941,7 @@ public sealed class WorkspaceControlWorkflow
         }
 
         var fullPath = Path.GetFullPath(manifestPath);
+        SafePaths.RejectLinks(fullPath);
         if (Path.GetExtension(fullPath).ToLowerInvariant() is ".yaml" or ".yml")
         {
             var profile = await new ProfileEngine().LoadAsync(fullPath, profileOptions ?? new ProfileLoadOptions(), cancellationToken);
@@ -1196,7 +1204,7 @@ public sealed class WorkspaceControlWorkflow
             throw new InvalidDataException("Некорректный managed path.");
         }
 
-        var expanded = Environment.ExpandEnvironmentVariables(value.Trim());
+        var expanded = SecretGuard.ExpandEnvironmentPath(value.Trim());
         if (expanded == "~")
         {
             expanded = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -1223,6 +1231,7 @@ public sealed class WorkspaceControlWorkflow
             return file.SnapshotBytes;
         if (file.Content is not null)
         {
+            SecretGuard.RejectSecretReferences(file.Content);
             return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(file.Content);
         }
 
@@ -1231,9 +1240,12 @@ public sealed class WorkspaceControlWorkflow
             throw new InvalidDataException($"Для файла '{file.Path}' не указан content/source.");
         }
 
-        return await File.ReadAllBytesAsync(
-            ResolveManagedPath(file.Source, baseDirectory),
-            cancellationToken);
+        var source = ResolveManagedPath(file.Source, baseDirectory);
+        SafePaths.RejectLinks(source);
+        var bytes = await File.ReadAllBytesAsync(source, cancellationToken);
+        if (SecretGuard.LooksSensitiveValue(Encoding.UTF8.GetString(bytes)))
+            throw new InvalidDataException("Workspace source содержит формат потенциального секрета.");
+        return bytes;
     }
 
     private static async Task<string> FileSha256Async(

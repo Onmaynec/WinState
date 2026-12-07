@@ -5,6 +5,7 @@ using WinState.Apply;
 using WinState.Core.Profiles;
 using WinState.App.Diagnostics;
 using WinState.Terminal;
+using WinState.Update;
 
 Console.OutputEncoding = Encoding.UTF8;
 using var cancellation = new CancellationTokenSource();
@@ -75,6 +76,7 @@ internal static class WinStateCli
                 "snapshot" => await SnapshotAsync(application, invocation, cancellationToken),
                 "bundle" => await BundleAsync(invocation, cancellationToken),
                 "cache" => await CacheAsync(application, invocation, cancellationToken),
+                "security" => await SecurityAsync(invocation, cancellationToken),
                 "drift" => await DriftAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "profile" => await ProfileAsync(application, invocation, cancellationToken),
                 "workspace" => await WorkspaceAsync(application, invocation, cancellationToken),
@@ -300,6 +302,31 @@ internal static class WinStateCli
         }
 
         Console.WriteLine("[ГОТОВО] Отклонения не обнаружены.");
+        return 0;
+    }
+
+    private static async Task<int> SecurityAsync(CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        ArtifactSignatureResult result;
+        switch (args.Count > 1 ? args[1].ToLowerInvariant() : "")
+        {
+            case "verify-release" when args.Count == 4:
+                await ReleaseProvenance.VerifyAsync(args[2], args[3], token);
+                Console.WriteLine("[ГОТОВО] GitHub attestation: подпись, repository, release workflow, main и commit подтверждены.");
+                return 0;
+            case "sign" when args.Count == 5:
+                result = await ArtifactSignature.SignAsync(args[2], args[3], args[4], token);
+                break;
+            case "verify-signature" when args.Count == 5:
+                result = await ArtifactSignature.VerifyAsync(args[2], args[3], args[4], token);
+                break;
+            default:
+                Console.Error.WriteLine("Использование: winstate security <verify-release <file> <commit>|sign <file> <private.pem> <new.sig>|verify-signature <file> <public.pem> <file.sig>>");
+                return 2;
+        }
+        Console.WriteLine($"[ГОТОВО] SHA-256 артефакта: {result.ArtifactSha256}");
+        Console.WriteLine($"SHA-256 публичного ключа (SPKI): {result.PublicKeySha256}");
         return 0;
     }
 
@@ -1021,6 +1048,11 @@ internal static class WinStateCli
           winstate snapshot verify <снимок.yaml>   Проверить SHA-256 YAML
           winstate drift <профиль> [отчёт.json]     Найти отклонения без изменений системы
 
+        Supply Chain Security:
+          winstate security verify-release <file> <commit>   Проверить GitHub attestation (gh)
+          winstate security sign <file> <private.pem> <sig>  Подписать артефакт ECDSA P-256
+          winstate security verify-signature <file> <public.pem> <sig> Проверить detached signature
+
         Portable Environment:
           winstate bundle pack <profile> <zip>       Собрать исходники, все модули и Workspace source
           winstate bundle inspect|verify <zip>       Проверить манифест и SHA-256
@@ -1135,7 +1167,7 @@ internal static class WinStateCli
                     var separator = assignment.IndexOf('=');
                     if (separator <= 0)
                     {
-                        throw new ArgumentException($"Некорректная переменная '{assignment}'. Используйте имя=значение.");
+                        throw new ArgumentException("Некорректная переменная. Используйте имя=значение; значение не выводится.");
                     }
 
                     variables[assignment[..separator].Trim()] = assignment[(separator + 1)..];

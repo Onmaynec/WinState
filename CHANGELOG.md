@@ -2,6 +2,15 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [1.7.0] — 2026-12-07
+
+- Подписанная GitHub OIDC/Sigstore provenance официальных ZIP, SBOM и SHA256SUMS; строгая проверка repository/workflow/ref/commit и hosted runner перед публикацией.
+- CycloneDX 1.5 SBOM для x64 и ARM64 по разрешённому runtime dependency graph и SHA-256 всех файлов payload, кроме SBOM.
+- `security sign/verify-signature/verify-release`: detached ECDSA P-256 и проверка GitHub attestations.
+- Updater: только точные имена, размеры и официальные URL, подписанная provenance, marker v2, лимиты ZIP, запрет ссылок, конфликтов и пользовательских путей; повторная проверка staged payload.
+- Профили, lock, Workspace и recovery: запрет reparse points, защитные проверки публичных параметров и распознаваемых секретов.
+- Закреплены SHA внешних GitHub Actions; релиз только после успешного build на текущем main.
+
 ## [1.6.0] — 2026-12-06
 
 - `bundle pack/inspect/verify/unpack`: переносимый ZIP с манифестом SHA-256, YAML v1/v2, зависимостями всех условных модулей и Workspace source.

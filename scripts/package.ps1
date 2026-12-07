@@ -1,7 +1,8 @@
 param(
-    [string]$Runtime = 'win-x64',
+    [ValidateSet('win-x64','win-arm64')][string]$Runtime = 'win-x64',
     [string]$Version = '',
-    [string]$SigningThumbprint = ''
+    [string]$SigningThumbprint = '',
+    [string]$SourceCommit = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $projectVersion = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
 if (-not $Version) { $Version = $projectVersion }
 if ($Version -cne $projectVersion) { throw "Версия пакета $Version не совпадает с версией проекта $projectVersion." }
+$actualCommit = (git -C $root rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $actualCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Не удалось определить source commit.' }
+if (-not $SourceCommit) { $SourceCommit = $actualCommit }
+if ($SourceCommit -cne $actualCommit) { throw 'Source commit не совпадает с checkout.' }
 $artifacts = Join-Path $root 'artifacts'
 $output = Join-Path $artifacts ("publish-" + $Runtime)
 $archive = Join-Path $artifacts "WinState-$Version-$Runtime.zip"
@@ -69,11 +74,12 @@ if (-not [string]::IsNullOrWhiteSpace($SigningThumbprint)) {
 }
 
 $marker = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     product = 'WinState'
     version = $Version
     runtime = $Runtime
     repository = 'Onmaynec/WinState'
+    sourceCommit = $SourceCommit
     packagedAtUtc = [DateTimeOffset]::UtcNow.ToString('O')
     authenticodeSigned = $authenticodeSigned
 }
@@ -81,6 +87,9 @@ $marker | ConvertTo-Json | Set-Content `
     -LiteralPath (Join-Path $output 'winstate.release.json') `
     -Encoding utf8
 
+$sbom = Join-Path $output 'winstate.sbom.json'
+& (Join-Path $PSScriptRoot 'sbom.ps1') -PublishDirectory $output -Version $Version -Runtime $Runtime -SourceCommit $SourceCommit -OutputPath $sbom
+Copy-Item -LiteralPath $sbom -Destination (Join-Path $artifacts "WinState-$Version-$Runtime.sbom.json") -Force
 Compress-Archive -Path (Join-Path $output '*') -DestinationPath $archive -Force
 $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -Path "$archive.sha256" -Value "$hash  $(Split-Path $archive -Leaf)" -Encoding utf8

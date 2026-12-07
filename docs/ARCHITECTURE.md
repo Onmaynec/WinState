@@ -2,7 +2,7 @@
 
 [Документация](README.md) · [Главная страница](../README.md)
 
-> Текущая версия: **v1.6.0 — Portable Environment**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
+> Текущая версия: **v1.7.0 — Supply Chain Security**. Forge 2.0 использует расширенный граф YAML v2 и Transaction Engine 2.0 без изменения схем данных.
 
 ## Общий pipeline
 
@@ -259,3 +259,8 @@ Workspace и Environment делегируют мутации ApplyEngine. Journa
 ## Переносимое окружение (1.6.0)
 
 `ProfileEngine.InspectPortableYaml` проверяет структуру YAML и перечисляет буквальные зависимости всех ветвей, не раскрывая переменные. `PortableBundle` в WinState.App собирает замкнутый граф исходных байтов, проверяет имена, размеры и SHA-256, импортирует в новый каталог. `OfflineCache` — потоковое контент-адресуемое хранилище локальных артефактов; никакой связи с выполнением провайдеров или владением ресурсами. CLI и Forge вызывают те же сценарии. [Границы и команды](PORTABLE_ENVIRONMENT.md).
+
+
+## Supply Chain Security (1.7.0)
+
+`WinState.Domain.Security` содержит общие проверки путей и публичных параметров. `ReleaseProvenance` использует доверенный GitHub CLI с фиксированными repository/workflow/ref/commit и GitHub-hosted runner; `ReleasePackage` проверяет marker и ZIP, сохраняет хеши staging для повторной проверки перед установкой. `ArtifactSignature` предоставляет локальную detached ECDSA P-256 подпись. [Границы](SUPPLY_CHAIN_SECURITY.md).

@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using WinState.Domain.Security;
 
 namespace WinState.Update;
 
@@ -97,7 +97,10 @@ public sealed record ReleaseInfo(
     bool IsPrerelease,
     DateTimeOffset PublishedAt,
     Uri PageUrl,
-    IReadOnlyList<ReleaseAsset> Assets);
+    IReadOnlyList<ReleaseAsset> Assets)
+{
+    public string? SourceCommit { get; init; }
+}
 
 public sealed record UpdateCheckResult(
     string CurrentVersion,
@@ -163,7 +166,11 @@ public sealed class SemanticVersion : IComparable<SemanticVersion>
         }
 
         var original = value.Trim();
-        var normalized = original.TrimStart('v', 'V');
+        if (original.Length > 120 || !Regex.IsMatch(original,
+            @"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$",
+            RegexOptions.CultureInvariant))
+            return false;
+        var normalized = original.TrimStart('v');
         var withoutBuild = normalized.Split('+', 2)[0];
         var parts = withoutBuild.Split('-', 2);
         var core = parts[0].Split('.');
@@ -182,6 +189,8 @@ public sealed class SemanticVersion : IComparable<SemanticVersion>
             ? parts[1]
                 .Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : Array.Empty<string>();
+        if (preRelease.Any(item => item.Length > 1 && item[0] == '0' && item.All(char.IsAsciiDigit)))
+            return false;
         result = new SemanticVersion(major, minor, patch, preRelease, normalized);
         return true;
     }
@@ -284,16 +293,23 @@ public sealed class UpdateService : IDisposable
     private readonly UpdateSettings _settings;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
+    private UpdateDownloadResult? _staged;
+    private IReadOnlyList<PayloadFile>? _stagedFiles;
 
     public UpdateService(UpdateSettings? settings = null, HttpClient? httpClient = null)
     {
         _settings = settings ?? UpdateSettings.FromEnvironment();
         _ownsClient = httpClient is null;
-        _httpClient = httpClient ?? new HttpClient();
+        if (!Regex.IsMatch(_settings.Repository, @"^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$", RegexOptions.CultureInvariant) ||
+            _settings.Repository.Split('/')[1] is "." or "..")
+            throw new ArgumentException("Некорректное имя репозитория обновлений.");
+        if (_settings.RuntimeIdentifier is not ("win-x64" or "win-arm64"))
+            throw new ArgumentException("Неподдерживаемый runtime обновления.");
+        _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         _httpClient.Timeout = _settings.NetworkTimeout;
         if (!_httpClient.DefaultRequestHeaders.UserAgent.Any())
         {
-            _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("WinState-Updater/0.6");
+            _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("WinState-Updater/1.7");
         }
 
         _httpClient.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
@@ -348,76 +364,65 @@ public sealed class UpdateService : IDisposable
                 "Автоматическая установка release package поддерживается только в Windows.");
         }
 
+        _staged = null;
+        _stagedFiles = null;
         var version = release.Version.ToString();
-        var expectedName = $"WinState-{version}-{_settings.RuntimeIdentifier}.zip";
-        var archiveAsset = release.Assets.FirstOrDefault(asset =>
-                asset.Name.Equals(expectedName, StringComparison.OrdinalIgnoreCase))
-            ?? release.Assets.FirstOrDefault(asset =>
-                asset.Name.EndsWith($"-{_settings.RuntimeIdentifier}.zip", StringComparison.OrdinalIgnoreCase));
-        if (archiveAsset is null)
-        {
-            throw new InvalidDataException(
-                $"В release {release.Tag} отсутствует пакет {_settings.RuntimeIdentifier}.");
-        }
-
-        var checksumAsset = release.Assets.FirstOrDefault(asset =>
-                asset.Name.Equals($"{archiveAsset.Name}.sha256", StringComparison.OrdinalIgnoreCase))
-            ?? release.Assets.FirstOrDefault(asset =>
-                asset.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase));
-        if (checksumAsset is null)
-        {
-            throw new InvalidDataException(
-                $"В release {release.Tag} отсутствует SHA-256 файл.");
-        }
-
-        var root = Path.Combine(
-            Path.GetTempPath(),
-            "WinState",
-            "updates",
-            release.Version.ToString());
-        var payloadDirectory = Path.Combine(root, "payload");
+        var (archiveAsset, checksumAsset) = SelectAssets(release, _settings);
+        var commit = release.SourceCommit!;
+        var root = Path.Combine(Path.GetTempPath(), "WinState", "updates", Guid.NewGuid().ToString("N"));
+        SafePaths.RequireNew(root);
         Directory.CreateDirectory(root);
-        if (Directory.Exists(payloadDirectory))
+        var payloadDirectory = Path.Combine(root, "payload");
+        try
         {
-            Directory.Delete(payloadDirectory, true);
+            var archivePath = Path.Combine(root, archiveAsset.Name);
+            var checksumPath = Path.Combine(root, checksumAsset.Name);
+            var bytes = await DownloadFileAsync(archiveAsset, archivePath, ReleasePackage.MaxArchive, progress, cancellationToken);
+            _ = await DownloadFileAsync(checksumAsset, checksumPath, 4096, null, cancellationToken);
+            var expectedHash = ReleasePackage.ParseChecksum(await File.ReadAllTextAsync(checksumPath, cancellationToken), archiveAsset.Name);
+            var actualHash = await ReleasePackage.HashAsync(archivePath, cancellationToken);
+            if (!actualHash.Equals(expectedHash, StringComparison.Ordinal))
+                throw new InvalidDataException("SHA-256 ZIP не совпадает с опубликованным checksum.");
+
+            // Hold the verified bytes open on Windows until provenance and extraction have finished.
+            await using var lockedArchive = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await ReleaseProvenance.VerifyAsync(archivePath, commit, cancellationToken);
+            var files = await ReleasePackage.ExtractAsync(archivePath, payloadDirectory, version,
+                _settings.RuntimeIdentifier, commit, actualHash, cancellationToken);
+            var result = new UpdateDownloadResult(release, archivePath, payloadDirectory, actualHash, bytes);
+            _stagedFiles = files;
+            _staged = result;
+            return result;
         }
-
-        Directory.CreateDirectory(payloadDirectory);
-        var archivePath = Path.Combine(root, archiveAsset.Name);
-        var checksumPath = Path.Combine(root, checksumAsset.Name);
-        var bytes = await DownloadFileAsync(
-            archiveAsset,
-            archivePath,
-            progress,
-            cancellationToken);
-        _ = await DownloadFileAsync(checksumAsset, checksumPath, null, cancellationToken);
-
-        var expectedHash = ParseChecksum(await File.ReadAllTextAsync(checksumPath, cancellationToken));
-        var actualHash = await ComputeSha256Async(archivePath, cancellationToken);
-        if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+        catch
         {
-            File.Delete(archivePath);
-            throw new InvalidDataException(
-                $"SHA-256 mismatch: expected {expectedHash}, actual {actualHash}.");
+            Directory.Delete(root, recursive: true);
+            throw;
         }
-
-        await ExtractSafelyAsync(archivePath, payloadDirectory, cancellationToken);
-        var marker = Path.Combine(payloadDirectory, "winstate.release.json");
-        if (!File.Exists(marker))
-        {
-            throw new InvalidDataException(
-                "Release package не содержит winstate.release.json и не может быть установлен автоматически.");
-        }
-
-        return new UpdateDownloadResult(
-            release,
-            archivePath,
-            payloadDirectory,
-            actualHash,
-            bytes);
     }
 
-    public Task<UpdateInstallResult> ScheduleInstallAsync(
+    internal static (ReleaseAsset Archive, ReleaseAsset Checksum) SelectAssets(ReleaseInfo release, UpdateSettings settings)
+    {
+        if (!string.Equals(settings.Repository, ReleaseProvenance.Repository, StringComparison.OrdinalIgnoreCase) ||
+            settings.RuntimeIdentifier is not ("win-x64" or "win-arm64") ||
+            !ReleaseProvenance.IsCommit(release.SourceCommit) || release.Tag != "v" + release.Version)
+            throw new InvalidDataException("Автоматическое обновление требует официальный релиз с точным тегом и commit SHA.");
+        var expectedName = $"WinState-{release.Version}-{settings.RuntimeIdentifier}.zip";
+        ReleaseAsset Find(string name, long limit)
+        {
+            var matches = release.Assets.Where(asset => asset.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length != 1 || matches[0].Name != name || matches[0].Size <= 0 || matches[0].Size > limit)
+                throw new InvalidDataException("Отсутствует однозначный релизный asset допустимого размера: " + name);
+            var asset = matches[0];
+            var expectedUrl = $"https://github.com/{ReleaseProvenance.Repository}/releases/download/{release.Tag}/{name}";
+            if (!asset.DownloadUrl.AbsoluteUri.Equals(expectedUrl, StringComparison.Ordinal))
+                throw new InvalidDataException("URL asset не совпадает с официальным GitHub Release.");
+            return asset;
+        }
+        return (Find(expectedName, ReleasePackage.MaxArchive), Find(expectedName + ".sha256", 4096));
+    }
+
+    public async Task<UpdateInstallResult> ScheduleInstallAsync(
         UpdateDownloadResult download,
         CancellationToken cancellationToken)
     {
@@ -425,25 +430,34 @@ public sealed class UpdateService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (!CanSelfInstall)
         {
-            return Task.FromResult(new UpdateInstallResult(
+            return new UpdateInstallResult(
                 false,
                 false,
                 "Self-update доступен только для распакованной release-сборки. Для исходников используйте git pull.",
-                null));
+                null);
         }
+
+        if (!ReferenceEquals(download, _staged) || _stagedFiles is null ||
+            download.Release.Version.CompareTo(SemanticVersion.Parse(typeof(UpdateService).Assembly.GetName().Version!.ToString(3))) <= 0)
+            throw new InvalidDataException("Установка разрешена только для свежего проверенного staging текущего процесса.");
+        await ReleasePackage.VerifyPayloadAsync(download.PayloadDirectory, _stagedFiles, cancellationToken);
+        var integrityPath = Path.Combine(Path.GetDirectoryName(download.PayloadDirectory)!, "payload-integrity.json");
+        await using (var integrity = new FileStream(integrityPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await JsonSerializer.SerializeAsync(integrity, _stagedFiles, cancellationToken: cancellationToken);
+        var integrityHash = await ReleasePackage.HashAsync(integrityPath, cancellationToken);
 
         var destination = AppContext.BaseDirectory.TrimEnd(
             Path.DirectorySeparatorChar,
             Path.AltDirectorySeparatorChar);
+        SafePaths.RejectLinks(destination);
         var executable = GetExecutablePath();
-        var scriptDirectory = Path.Combine(Path.GetTempPath(), "WinState", "updater");
-        Directory.CreateDirectory(scriptDirectory);
-        var scriptPath = Path.Combine(scriptDirectory, $"apply-{Guid.NewGuid():N}.ps1");
-        File.WriteAllText(scriptPath, UpdaterScript);
+        var scriptPath = Path.Combine(Path.GetDirectoryName(download.PayloadDirectory)!, $"apply-{Guid.NewGuid():N}.ps1");
+        await using (var script = new FileStream(scriptPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await script.WriteAsync(System.Text.Encoding.UTF8.GetBytes(UpdaterScript), cancellationToken);
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = "powershell.exe",
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
@@ -465,14 +479,20 @@ public sealed class UpdateService : IDisposable
         startInfo.ArgumentList.Add("-Version");
         startInfo.ArgumentList.Add(download.Release.Version.ToString());
 
+        startInfo.ArgumentList.Add("-Integrity");
+        startInfo.ArgumentList.Add(integrityPath);
+        startInfo.ArgumentList.Add("-IntegrityHash");
+        startInfo.ArgumentList.Add(integrityHash);
         var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Не удалось запустить updater process.");
         process.Dispose();
-        return Task.FromResult(new UpdateInstallResult(
+        _staged = null;
+        _stagedFiles = null;
+        return new UpdateInstallResult(
             true,
             true,
             $"WinState {download.Release.Version} будет установлена после завершения текущего процесса.",
-            scriptPath));
+            scriptPath);
     }
 
     public async Task<bool> ShouldCheckAsync(
@@ -486,6 +506,7 @@ public sealed class UpdateService : IDisposable
         }
 
         var path = GetLedgerPath(stateDirectory);
+        SafePaths.RejectLinks(path);
         if (!File.Exists(path))
         {
             return true;
@@ -512,6 +533,7 @@ public sealed class UpdateService : IDisposable
         CancellationToken cancellationToken)
     {
         var path = GetLedgerPath(stateDirectory);
+        SafePaths.RejectLinks(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var ledger = new UpdateCheckLedger
         {
@@ -538,10 +560,22 @@ public sealed class UpdateService : IDisposable
         CancellationToken cancellationToken)
     {
         var uri = new Uri($"https://api.github.com/repos/{_settings.Repository}/releases?per_page=30");
-        using var response = await _httpClient.GetAsync(uri, cancellationToken);
+        using var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_settings.NetworkTimeout);
+        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+        using var bounded = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, deadline.Token)) != 0)
+        {
+            if (bounded.Length + read > 4 * 1024 * 1024)
+                throw new InvalidDataException("Список GitHub Releases превышает лимит 4 МиБ.");
+            bounded.Write(buffer, 0, read);
+        }
+        bounded.Position = 0;
+        using var document = await JsonDocument.ParseAsync(bounded, cancellationToken: deadline.Token);
         var releases = new List<ReleaseInfo>();
         foreach (var element in document.RootElement.EnumerateArray())
         {
@@ -597,115 +631,66 @@ public sealed class UpdateService : IDisposable
                     && prerelease.GetBoolean(),
                 published,
                 pageUrl,
-                assets));
+                assets)
+            {
+                SourceCommit = element.TryGetProperty("target_commitish", out var commit) ? commit.GetString() : null
+            });
         }
 
         return releases;
     }
 
-    private async Task<long> DownloadFileAsync(
-        ReleaseAsset asset,
-        string destination,
-        IProgress<double>? progress,
-        CancellationToken cancellationToken)
+    private async Task<long> DownloadFileAsync(ReleaseAsset asset, string destination, long limit,
+        IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        using var response = await _httpClient.GetAsync(
-            asset.DownloadUrl,
-            HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var total = response.Content.Headers.ContentLength ?? asset.Size;
-        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using var target = new FileStream(
-            destination,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            81920,
-            true);
-        var buffer = new byte[81920];
-        long written = 0;
-        while (true)
+        var url = asset.DownloadUrl;
+        HttpResponseMessage? response = null;
+        try
         {
-            var read = await source.ReadAsync(buffer, cancellationToken);
-            if (read == 0)
+            for (var redirects = 0; redirects <= 5; redirects++)
             {
-                break;
+                response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) break;
+                var location = response.Headers.Location;
+                response.Dispose();
+                response = null;
+                if (location is null) throw new InvalidDataException("GitHub redirect без Location.");
+                url = location.IsAbsoluteUri ? location : new Uri(url, location);
+                if (!IsAllowedDownloadUri(url)) throw new InvalidDataException("Недоверенный адрес перенаправления GitHub.");
             }
-
-            await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            written += read;
-            if (total > 0)
+            if (response is null) throw new InvalidDataException("Слишком много перенаправлений.");
+            response.EnsureSuccessStatusCode();
+            if (response.RequestMessage?.RequestUri is { } final && !IsAllowedDownloadUri(final))
+                throw new InvalidDataException("Недоверенный адрес скачивания.");
+            if (response.Content.Headers.ContentLength is { } length && length != asset.Size)
+                throw new InvalidDataException("Размер HTTP-ответа не соответствует GitHub Release.");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(5));
+            SafePaths.RequireNew(destination);
+            await using var source = await response.Content.ReadAsStreamAsync(timeout.Token);
+            await using var target = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            var buffer = new byte[81920];
+            long written = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, timeout.Token)) != 0)
             {
-                progress?.Report(Math.Clamp((double)written / total, 0, 1));
+                written += read;
+                if (written > asset.Size || written > limit)
+                    throw new InvalidDataException("Превышен ожидаемый размер скачивания.");
+                await target.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
+                progress?.Report(Math.Clamp((double)written / asset.Size, 0, 1));
             }
+            if (written != asset.Size) throw new InvalidDataException("Скачанный файл имеет неправильный размер.");
+            target.Flush(flushToDisk: true);
+            return written;
         }
-
-        progress?.Report(1);
-        return written;
+        finally { response?.Dispose(); }
     }
 
-    private static async Task ExtractSafelyAsync(
-        string archivePath,
-        string destination,
-        CancellationToken cancellationToken)
-    {
-        var destinationRoot = Path.GetFullPath(destination)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-        using var archive = ZipFile.OpenRead(archivePath);
-        foreach (var entry in archive.Entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var target = Path.GetFullPath(Path.Combine(destination, entry.FullName));
-            if (!target.StartsWith(destinationRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException(
-                    $"ZIP entry выходит за пределы staging directory: {entry.FullName}.");
-            }
-
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                Directory.CreateDirectory(target);
-                continue;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            await using var source = entry.Open();
-            await using var output = new FileStream(
-                target,
-                FileMode.Create,
-                FileAccess.Write,
-                FileShare.None,
-                81920,
-                true);
-            await source.CopyToAsync(output, cancellationToken);
-        }
-    }
-
-    private static async Task<string> ComputeSha256Async(
-        string path,
-        CancellationToken cancellationToken)
-    {
-        await using var stream = File.OpenRead(path);
-        using var sha256 = SHA256.Create();
-        var hash = await sha256.ComputeHashAsync(stream, cancellationToken);
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private static string ParseChecksum(string content)
-    {
-        var token = content
-            .Trim()
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault();
-        if (token is null || token.Length != 64 || token.Any(character => !Uri.IsHexDigit(character)))
-        {
-            throw new InvalidDataException("SHA-256 файл имеет некорректный формат.");
-        }
-
-        return token.ToLowerInvariant();
-    }
+    internal static bool IsAllowedDownloadUri(Uri uri)
+        => uri.IsAbsoluteUri && uri.Scheme == "https" && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
+            (uri.Host is "github.com" or "release-assets.githubusercontent.com" or
+                "objects.githubusercontent.com" or "github-releases.githubusercontent.com");
 
     private static string GetLedgerPath(string stateDirectory)
         => Path.Combine(stateDirectory, "updates", "check-state.json");
@@ -719,20 +704,46 @@ public sealed class UpdateService : IDisposable
             [Parameter(Mandatory = $true)][string]$Source,
             [Parameter(Mandatory = $true)][string]$Destination,
             [Parameter(Mandatory = $true)][string]$Executable,
-            [Parameter(Mandatory = $true)][string]$Version
+            [Parameter(Mandatory = $true)][string]$Version,
+            [Parameter(Mandatory = $true)][string]$Integrity,
+            [Parameter(Mandatory = $true)][string]$IntegrityHash
         )
 
         $ErrorActionPreference = 'Stop'
         try {
-            Wait-Process -Id $ProcessId -Timeout 90 -ErrorAction SilentlyContinue
-            $backup = Join-Path $env:TEMP ("WinState\\update-backup-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))
-            New-Item -Path $backup -ItemType Directory -Force | Out-Null
+            $parent = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+            if ($parent) { Wait-Process -InputObject $parent -Timeout 90 -ErrorAction Stop }
+            $preserve = @('.winstate', 'profiles', 'logs', 'updates', 'backups', 'cache')
+            function Assert-Tree([string]$Path, [bool]$SkipPreserved) {
+                $item = Get-Item -LiteralPath $Path -Force
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $Path" }
+                if ($item.PSIsContainer) {
+                    Get-ChildItem -LiteralPath $Path -Force | ForEach-Object {
+                        if (-not $SkipPreserved -or $_.Name -notin $preserve) { Assert-Tree $_.FullName $false }
+                    }
+                }
+            }
+            Assert-Tree $Source $false
+            Assert-Tree $Destination $true
+            if ((Get-FileHash -LiteralPath $Integrity -Algorithm SHA256).Hash -ne $IntegrityHash) { throw 'Integrity manifest mismatch.' }
+            $expected = @(Get-Content -LiteralPath $Integrity -Raw | ConvertFrom-Json)
+            $actual = @(Get-ChildItem -LiteralPath $Source -File -Recurse -Force)
+            if ($expected.Count -ne $actual.Count) { throw 'Payload file count mismatch.' }
+            foreach ($entry in $expected) {
+                $path = Join-Path $Source $entry.Path
+                $item = Get-Item -LiteralPath $path -Force
+                if ($item.PSIsContainer -or $item.Length -ne $entry.SizeBytes -or
+                    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entry.Sha256) { throw 'Payload integrity mismatch.' }
+            }
+            $backup = Join-Path (Split-Path -Parent $Source) ("backup-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -Path $backup -ItemType Directory | Out-Null
 
             Get-ChildItem -LiteralPath $Destination -Force |
-                Where-Object { $_.Name -notin @('.winstate', 'profiles', 'logs') } |
+                Where-Object { $_.Name -notin $preserve } |
                 ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $backup -Recurse -Force }
 
             Get-ChildItem -LiteralPath $Source -Force |
+                Where-Object { $_.Name -notin $preserve } |
                 ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Destination -Recurse -Force }
 
             Set-Content -LiteralPath (Join-Path $Destination 'update-success.txt') `
@@ -741,7 +752,7 @@ public sealed class UpdateService : IDisposable
             Start-Process -FilePath $Executable -WorkingDirectory $Destination
         }
         catch {
-            $errorPath = Join-Path $env:TEMP 'WinState\\update-error.log'
+            $errorPath = Join-Path (Split-Path -Parent $Source) 'update-error.log'
             New-Item -Path (Split-Path $errorPath) -ItemType Directory -Force | Out-Null
             $_ | Out-String | Set-Content -LiteralPath $errorPath -Encoding utf8
             exit 1

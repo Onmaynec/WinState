@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using WinState.Domain.Profiles;
+using WinState.Domain.Security;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -66,7 +67,10 @@ public sealed class ProfileEngine
         document.SchemaVersion = graph.SchemaVersion;
         document.Includes = graph.Includes.ToList();
         document.Extends = graph.Extends.ToList();
-        var profile = Map(document, graph.Variables, graph.RootPath);
+        var profile = Map(document, graph.Variables, graph.RootPath, graph.Secrets.Select(secret => secret.EnvironmentVariable).ToArray());
+        // Validate non-path scalar values too without reading secret values.
+        foreach (var layer in graph.Layers)
+            SecretGuard.RejectSecretReferences(layer.Yaml, graph.Secrets.Select(secret => secret.EnvironmentVariable));
         var (workspace, assets) = await ProfileWorkspaceLoader.LoadAsync(graph, cancellationToken);
         graph = graph with { Inputs = graph.Inputs.Concat(assets).ToArray() };
         var loaded = new LoadedProfile(profile, graph.SourceFiles, graph.Variables)
@@ -86,7 +90,7 @@ public sealed class ProfileEngine
     private static WinStateProfile Map(
         ProfileDocument document,
         IReadOnlyDictionary<string, string> variables,
-        string profilePath)
+        string profilePath, IReadOnlyList<string> secretNames)
     {
         var root = Path.GetDirectoryName(profilePath) ?? Environment.CurrentDirectory;
         return new WinStateProfile
@@ -109,8 +113,8 @@ public sealed class ProfileEngine
             {
                 User = NormalizeVariables(document.Environment.User, variables),
                 Machine = NormalizeVariables(document.Environment.Machine, variables),
-                UserPath = NormalizePaths(document.Environment.UserPath, variables, root, document.SchemaVersion >= 2),
-                MachinePath = NormalizePaths(document.Environment.MachinePath, variables, root, document.SchemaVersion >= 2)
+                UserPath = NormalizePaths(document.Environment.UserPath, variables, root, document.SchemaVersion >= 2, secretNames),
+                MachinePath = NormalizePaths(document.Environment.MachinePath, variables, root, document.SchemaVersion >= 2, secretNames)
             },
             Packages = NormalizePackages(document.Packages, variables),
             Features = NormalizeFeatures(document.Features, variables),
@@ -135,13 +139,13 @@ public sealed class ProfileEngine
     private static IReadOnlyCollection<PathEntryProfile> NormalizePaths(
         IReadOnlyCollection<PathEntryDocument> source,
         IReadOnlyDictionary<string, string> variables,
-        string root, bool overlayWins)
+        string root, bool overlayWins, IReadOnlyList<string> secretNames)
     {
         var result = new List<PathEntryProfile>();
         var identities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in source)
         {
-            var normalized = NormalizePath(Resolve(entry.Path, variables), root);
+            var normalized = NormalizePath(Resolve(entry.Path, variables), root, secretNames);
             var item = new PathEntryProfile
             {
                 Path = normalized,
@@ -207,9 +211,9 @@ public sealed class ProfileEngine
         return result.Values.OrderBy(feature => feature.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static string NormalizePath(string value, string root)
+    private static string NormalizePath(string value, string root, IReadOnlyList<string> secretNames)
     {
-        var expanded = Environment.ExpandEnvironmentVariables(value.Trim());
+        var expanded = SecretGuard.ExpandEnvironmentPath(value.Trim(), secretNames);
         if (WindowsRootedPath.IsMatch(expanded))
         {
             var windows = expanded.Replace('/', '\\');

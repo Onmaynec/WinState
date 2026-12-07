@@ -30,17 +30,16 @@ WinState-<version>-win-x64.zip.sha256
 
 или аналогичные файлы `win-arm64`.
 
-Порядок проверки:
+Порядок проверки с 1.7.0:
 
-1. ZIP и checksum скачиваются отдельно.
-2. Формат checksum проверяется как 64 hex-символа.
-3. Для архива вычисляется SHA-256.
-4. Несовпадение блокирует установку.
-5. ZIP распаковывается с защитой от path traversal.
-6. Проверяется `winstate.release.json`.
-7. Product, version и runtime должны совпадать.
+1. Только точные имена ZIP и checksum, размеры и официальные HTTPS URL.
+2. Checksum содержит один SHA-256 и точное имя ZIP; несовпадение блокирует установку.
+3. Подписанная GitHub attestation через доверенный `gh`: repository, release workflow, main, полный commit SHA, hosted runner.
+4. ZIP проверяется на лимиты, traversal, дубликаты, reserved names, links/reparse points и пользовательские пути.
+5. Marker schema 2: product, version, runtime, repository, sourceCommit; обязательные EXE, DLL, deps и SBOM.
+6. Перед копированием повторно проверяются хеши staged payload.
 
-Release marker 1.0 содержит `authenticodeSigned`, который отражает фактический статус подписи package. Неподписанный package не выдаётся за подписанный.
+Release marker отражает фактический Authenticode status. Без сертификата Windows PE-файлы не считаются подписанными Authenticode. Отсутствие gh, сети или attestation блокирует автоустановку; старые версии требуют ручного переноса, а альтернативный репозиторий поддерживается только для checks. Подробнее: [Supply Chain Security](SUPPLY_CHAIN_SECURITY.md).
 
 ## Установка
 
@@ -52,7 +51,7 @@ Release marker 1.0 содержит `authenticodeSigned`, который отр�
 4. запускает отдельный PowerShell process;
 5. завершает текущую session.
 
-Updater ждёт завершения PID, сохраняет backup текущей установки, копирует release payload, пишет `update-success.txt` и перезапускает `winstate.exe`.
+Updater ждёт завершения PID, повторно проверяет integrity manifest и байты, сохраняет backup текущей установки в уникальном staging-каталоге, копирует release payload, пишет `update-success.txt` и перезапускает `winstate.exe`. При ошибке сохраняется `update-error.log` рядом со staging; используйте явный recovery.
 
 ## Восстановление updater backup
 
@@ -78,7 +77,7 @@ Updater ждёт завершения PID, сохраняет backup текущ�
 
 1. проверяет наличие `winstate.exe` и `winstate.release.json` в backup;
 2. создаёт safety backup текущей установки;
-3. исключает пользовательские `.winstate`, `profiles` и `logs`;
+3. исключает пользовательские `.winstate`, `profiles`, `logs`, `updates`, `backups` и `cache`;
 4. создаёт `restore-update.ps1`;
 5. после подтверждения запускает его отдельным процессом;
 6. ждёт завершения текущего PID;
@@ -95,6 +94,9 @@ Updater и restore не используют пользовательские st
 .winstate
 profiles
 logs
+updates
+backups
+cache
 ```
 
 Рекомендуется хранить `WINSTATE_HOME` вне install directory.
@@ -117,17 +119,20 @@ restore → build → tests
 → optional Authenticode sign/verify
 → win-x64 package → win-arm64 package
 → release marker verification
-→ ZIP + SHA-256 + SHA256SUMS
+→ ZIP + SHA-256 + SBOM + SHA256SUMS
+→ GitHub OIDC/Sigstore attestation → gh verify
 → GitHub Release
 ```
 
 Authenticode stage выполняется только при наличии официального signing certificate в защищённой CI-конфигурации. После packaging сертификат удаляется из runner store. SHA-256 и marker verification выполняются всегда.
 
-Тег без prerelease-суффикса публикуется как stable и назначается **Latest**.
+Публикация запускается после успешного build main с тем же HEAD/commit. Стабильная версия проекта публикуется как **Latest**; tag-trigger/manual bypass больше нет.
 
 ## Ограничения
 
 - self-install и автоматический restore работают только в Windows;
 - proxy/firewall может блокировать GitHub API или downloads;
-- SHA-256 не заменяет доверенную Authenticode identity;
+- SHA-256 не заменяет доверенную identity; attestation не эквивалентна Authenticode;
+- GitHub CLI и доступ к GitHub обязательны для provenance;
+- явный restore старого backup не проверяет его историческую provenance;
 - delta updates не поддерживаются: загружается полный ZIP.
