@@ -9,7 +9,7 @@ namespace WinState.Update.Tests;
 public sealed class ReleaseSecurityTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "winstate-release-security-" + Guid.NewGuid().ToString("N"));
-    private const string Commit = "a1234567890123456789012345678901234567890";
+    private const string Commit = "a123456789012345678901234567890123456789";
     private const string Version = "1.7.0";
     private const string Runtime = "win-x64";
     private const string ArchiveName = "WinState-1.7.0-win-x64.zip";
