@@ -487,7 +487,7 @@ public sealed class CyberNexusShell
         UpdateDownloadResult? download = null;
         Exception? failure = null;
         await RunAnimatedAsync(
-            "download ZIP → verify SHA-256 → safe extract",
+            "download ZIP → SHA-256 → signed provenance → safe extract",
             async () =>
             {
                 try
@@ -518,11 +518,18 @@ public sealed class CyberNexusShell
                 $"[green]SHA-256[/]  {Markup.Escape(download.Sha256)}\n" +
                 $"[green]BYTES[/]    {download.BytesDownloaded}\n" +
                 $"[green]STAGING[/]  {Markup.Escape(download.PayloadDirectory)}")
-            .Header(new PanelHeader(" SHA-256 PASS "))
+            .Header(new PanelHeader(" SHA-256 / PROVENANCE PASS "))
             .Border(BoxBorder.Double)
             .BorderStyle(new Style(Color.Green)));
 
-        var install = await _updates.ScheduleInstallAsync(download, cancellationToken);
+        UpdateInstallResult install;
+        try { install = await _updates.ScheduleInstallAsync(download, cancellationToken); }
+        catch (Exception exception) when (IsUpdateException(exception) || exception is IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            ShowError(exception.Message);
+            return false;
+        }
         if (!install.Scheduled)
         {
             AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(install.Message)}[/]");
@@ -920,7 +927,10 @@ public sealed class CyberNexusShell
         => exception is HttpRequestException
             or TaskCanceledException
             or InvalidDataException
-            or FormatException;
+            or FormatException
+            or System.Text.Json.JsonException
+            or InvalidOperationException
+            or System.ComponentModel.Win32Exception;
 
     private static string RiskMarkup(RiskLevel risk)
         => risk switch

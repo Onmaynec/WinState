@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WinState.Domain.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -32,7 +33,12 @@ public sealed record ProfileSourceGraph(
     IReadOnlyList<string> Includes,
     IReadOnlyList<string> Extends)
 {
-    public string Expand(string value) => ProfileTemplates.Expand(value, Variables);
+    public string Expand(string value)
+    {
+        var result = ProfileTemplates.Expand(value, Variables);
+        SecretGuard.RejectSecretReferences(result, Secrets.Select(secret => secret.EnvironmentVariable));
+        return result;
+    }
 }
 
 public static class ProfileTemplates
@@ -66,7 +72,11 @@ public static class ProfileTemplates
         output.Append(value, offset, value.Length - offset);
         if (output.Length > MaxExpandedLength)
             throw new InvalidDataException("Шаблон превышает разрешённый размер.");
-        return output.ToString();
+        var expanded = output.ToString();
+        if (SecretPattern.IsMatch(expanded))
+            throw new InvalidDataException("Секрет нельзя подставлять в сохраняемый ресурс.");
+        SecretGuard.RejectSecretReferences(expanded);
+        return expanded;
     }
 
     internal static Dictionary<string, string> BuildRawVariables(
@@ -80,6 +90,8 @@ public static class ProfileTemplates
         if (options?.Variables is not null)
             foreach (var pair in options.Variables)
                 result[pair.Key] = pair.Value;
+        foreach (var pair in result)
+            SecretGuard.RejectPublicValue(pair.Key, pair.Value);
         // Встроенные переменные не подменяются внешним вводом.
         result["profileFile"] = path;
         result["profileDirectory"] = Path.GetDirectoryName(path)!;
@@ -155,6 +167,12 @@ internal sealed class ProfileGraphLoader
         _conditionVariables = new ProfileTemplates.Resolver(ProfileTemplates.BuildRawVariables(rootDefaults, options, _rootPath));
         await VisitAsync(_rootPath, token);
         var variables = new ProfileTemplates.Resolver(ProfileTemplates.BuildRawVariables(_defaults, options, _rootPath)).ResolveAll();
+        foreach (var pair in variables)
+        {
+            if (_secretRefs.ContainsKey(pair.Key) || _secretRefs.Values.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("Публичная переменная конфликтует со ссылкой secrets.");
+            SecretGuard.RejectSecretReferences(pair.Value, _secretRefs.Values);
+        }
         var environment = options?.Environment;
         var secrets = _secretRefs.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(pair => new ProfileSecretReference(pair.Key, pair.Value,
@@ -306,7 +324,7 @@ internal sealed class ProfileGraphLoader
             throw new InvalidDataException("Пустая ссылка на модуль.");
         var expanded = _rootVersion == 2
             ? ProfileTemplates.ExpandCore(reference, _conditionVariables!.Resolve)
-            : Environment.ExpandEnvironmentVariables(reference.Trim());
+            : SecretGuard.ExpandEnvironmentPath(reference.Trim());
         var full = Path.GetFullPath(Path.IsPathRooted(expanded) ? expanded :
             Path.Combine(Path.GetDirectoryName(owner)!, expanded));
         if (_rootVersion == 2)
@@ -377,12 +395,17 @@ internal sealed class ProfileGraphLoader
     {
         if (_sources.TryGetValue(path, out var source))
             return source;
+        SafePaths.RejectLinks(path);
         var info = new FileInfo(path);
         if (!info.Exists)
             throw new FileNotFoundException("Профиль или модуль не найден.", path);
         if (_sources.Count >= MaxFiles || info.Length > MaxSourceBytes)
             throw new InvalidDataException("Превышен лимит количества или размера исходных YAML.");
-        var bytes = await File.ReadAllBytesAsync(path, token);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > MaxSourceBytes) throw new InvalidDataException("YAML превышает разрешённый размер.");
+        var bytes = new byte[(int)stream.Length];
+        await stream.ReadExactlyAsync(bytes, token);
+        if (stream.ReadByte() != -1) throw new IOException("YAML изменился при чтении.");
         _totalBytes += bytes.Length;
         if (bytes.Length > MaxSourceBytes || _totalBytes > MaxTotalBytes)
             throw new InvalidDataException("Превышен суммарный размер исходных YAML.");

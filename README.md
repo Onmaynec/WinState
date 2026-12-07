@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v1.6.0 — Portable Environment** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v1.7.0 — Supply Chain Security** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -16,6 +16,7 @@ WinState сохраняет настройки компьютера в YAML-пр
 - Разрешённые разделы реестра, службы, автозагрузка и задачи планировщика.
 - Windows Settings: действующие схемы питания, метрика адаптера, отдельные профили Terminal, проверка регистрации шрифтов.
 - Workspace Control: настройки Git, модули PowerShell, управляемые файлы и каталоги.
+- Подписанная provenance официальных релизов, SBOM CycloneDX для каждой архитектуры и detached ECDSA-подписи.
 - Проверяемые ZIP-комплекты исходников YAML и офлайн-кеш артефактов по SHA-256.
 - Снимки состояния (Capture) и поиск расхождений (Drift) без изменения системы.
 - Единый граф действий, независимые разрешения на опасные операции, проверка результата и транзакционный откат.
@@ -28,7 +29,7 @@ WinState сохраняет настройки компьютера в YAML-пр
 Готовые ZIP-архивы для Windows 10/11 доступны в [GitHub Releases](https://github.com/Onmaynec/WinState/releases/latest). Для запуска релизной сборки .NET SDK не требуется.
 
 1. Скачайте архив для своей архитектуры: `win-x64` или `win-arm64`.
-2. Сравните SHA-256 архива с опубликованным `.sha256` или `SHA256SUMS`.
+2. Сравните SHA-256 архива и проверьте подписанную provenance через доверенный GitHub CLI до запуска. [Инструкция](docs/SUPPLY_CHAIN_SECURITY.md).
 3. Распакуйте архив в отдельный каталог. Откройте PowerShell в этом каталоге.
 
 ```powershell
@@ -53,6 +54,20 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Supply Chain Security — v1.7.0
+
+Официальные ZIP, SBOM и SHA256SUMS проходят криптографическую проверку GitHub OIDC/Sigstore до публикации. Релиз привязан к успешной сборке конкретного commit в `main`.
+
+```powershell
+# <commit> — полный SHA коммита официального релиза.
+winstate security verify-release WinState-1.7.0-win-x64.zip <commit>
+# Подпись собственных артефактов доверенным локальным ключом:
+winstate security sign workstation.zip private.pem workstation.sig
+winstate security verify-signature workstation.zip public.pem workstation.sig
+```
+
+Проверка релизной provenance и автоматический updater требуют доверенный актуальный GitHub CLI (`gh`) и доступ к GitHub. Authenticode — отдельная подпись Windows; без сертификата он не заявляется. [Руководство](docs/SUPPLY_CHAIN_SECURITY.md) · [Изменения 1.7.0](docs/releases/v1.7.0.md).
 
 ## Portable Environment — v1.6.0
 
@@ -283,8 +298,8 @@ CI проверяет Windows и Ubuntu: восстановление NuGet-за
 Релизные ZIP-файлы:
 
 ```text
-WinState-1.6.0-win-x64.zip
-WinState-1.6.0-win-arm64.zip
+WinState-1.7.0-win-x64.zip
+WinState-1.7.0-win-arm64.zip
 Индивидуальные .sha256 и SHA256SUMS
 ```
 

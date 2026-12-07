@@ -24,7 +24,7 @@ Windows Settings (1.4.0) ограничивает питание выбором 
 - нет выполнения profile values как shell-команд;
 - значения внешних secret refs не сохраняются и не материализуются; обычные ресурсы могут содержать конфиденциальные данные, поэтому не передавайте через них секреты;
 - нет self-update source checkout;
-- нет установки release ZIP без SHA-256 и marker validation.
+- нет установки release ZIP без SHA-256, подписанной provenance и marker validation.
 
 ## Доверительная граница профиля
 
@@ -178,31 +178,11 @@ WinState не должен постоянно работать от админи
 - version сравнивается локальным Semantic Version parser;
 - downgrade автоматически не выполняется.
 
-### Asset integrity
+### Asset integrity и происхождение
 
-- ZIP и checksum являются отдельными release assets;
-- checksum должен содержать 64 hex-символа;
-- actual SHA-256 вычисляется локально;
-- mismatch блокирует staging.
+Updater 1.7.0 принимает только точный официальный ZIP и checksum, проверяет размер, SHA-256, GitHub OIDC/Sigstore attestation через доверенный gh, repository/workflow/main/commit/hosted runner и marker v2. ZIP проверяется до записи, staging повторно проверяется до копирования. Проверка отсутствующей provenance не отключается автоматически. Встроенный Authenticode не заявляется без сертификата.
 
-SHA-256 подтверждает соответствие опубликованному asset, но не заменяет подпись Authenticode. Release pipeline поддерживает подпись при наличии настроенного сертификата; фактический статус указан в marker.
-
-### ZIP extraction и self-install
-
-Каждый entry обязан оставаться внутри staging directory. Path traversal и отсутствующий `winstate.release.json` блокируют установку.
-
-Self-install разрешён только при наличии рядом с процессом:
-
-```text
-winstate.exe
-winstate.release.json
-```
-
-`dotnet run`, DLL launch и Git checkout не удовлетворяют этому условию.
-
-### Separate updater process
-
-Updater ждёт текущий PID, создаёт temporary backup install directory, копирует verified payload и перезапускает `winstate.exe`. Пользовательские `.winstate`, `profiles` и `logs` не заменяются.
+См. [Supply Chain Security](SUPPLY_CHAIN_SECURITY.md) и [Auto Update](AUTO_UPDATE.md).
 
 ## Секреты
 
@@ -219,3 +199,8 @@ Provider checkpoint и updater backup не являются Windows System Image
 ## Комплекты и офлайн-кеш (1.6.0)
 
 Комплект проверяет замкнутый граф, размеры, SHA-256, относительные переносимые пути, регистр, дубликаты и ZIP-ссылки до записи. Импорт и кеш публикуют только новые файлы/каталоги, не запускают команды и не дают ownership. Манифест без подписи не доказывает происхождение; сверяйте внешний хеш по доверенному каналу. Исходные YAML и Workspace source передаются дословно, поэтому проверяйте отсутствие конфиденциальных данных; значения secret refs из среды автоматически не копируются. [Границы](PORTABLE_ENVIRONMENT.md).
+
+
+## Supply Chain Security (1.7.0)
+
+Detached ECDSA P-256 позволяет проверить локальный файл доверенным публичным ключом. Профили, source, lock, Workspace и recovery запрещают reparse points, а эвристики публичных параметров блокируют подозрительные имена, известные форматы ключей/токенов и подстановку secret refs. Хранящиеся обычные значения могут оставаться конфиденциальными; использовать как универсальный DLP нельзя. Подробнее: [границы и проверки](SUPPLY_CHAIN_SECURITY.md).

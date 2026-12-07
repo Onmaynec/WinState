@@ -16,8 +16,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 8.0.x
       - name: Восстановление зависимостей
@@ -47,6 +47,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля packages/features не пройдена." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- validate samples/system-control/safe-workstation.yaml
           if ($LASTEXITCODE -ne 0) { throw "Проверка профиля System Control не пройдена." }
+      - name: Проверка detached signature
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD ".ci-signature"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $privateKey = Join-Path $root "private.pem"
+          $publicKey = Join-Path $root "public.pem"
+          $signature = Join-Path $root "artifact.sig"
+          $artifact = Join-Path $root 'artifact.txt'
+          $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+          try {
+            [IO.File]::WriteAllText($privateKey, $key.ExportPkcs8PrivateKeyPem())
+            [IO.File]::WriteAllText($publicKey, $key.ExportSubjectPublicKeyInfoPem())
+            [IO.File]::WriteAllText($artifact, 'WinState signature CI')
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- security sign $artifact $privateKey $signature
+            if ($LASTEXITCODE -ne 0) { throw 'Signature creation failed.' }
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- security verify-signature $artifact $publicKey $signature
+            if ($LASTEXITCODE -ne 0) { throw 'Signature verification failed.' }
+            Add-Content -LiteralPath $artifact -Value 'changed'
+            dotnet run --project src/WinState.Cli --configuration Release --no-build -- security verify-signature $artifact $publicKey $signature
+            if ($LASTEXITCODE -eq 0) { throw 'Changed artifact accepted.' }
+          } finally {
+            $key.Dispose()
+            Remove-Item -LiteralPath $privateKey -Force -ErrorAction SilentlyContinue
+          }
+          exit 0
       - name: Проверка Portable Environment
         shell: pwsh
         run: |
@@ -419,5 +445,19 @@ jobs:
           $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
           $expectedHash = ((Get-Content -LiteralPath $checksum -Raw).Trim() -split '\s+')[0]
           if ($actual -ne $expectedHash) { throw "SHA-256 не совпадает." }
+          $commit = (git rev-parse HEAD).Trim()
+          if ($marker.schemaVersion -ne 2 -or $marker.sourceCommit -cne $commit) { throw "Release source commit mismatch." }
+          $sbom = Get-Content -LiteralPath (Join-Path $extract "winstate.sbom.json") -Raw | ConvertFrom-Json
+          if ($sbom.bomFormat -ne "CycloneDX" -or $sbom.specVersion -ne "1.5" -or $sbom.metadata.component.version -ne $version) { throw "Некорректный SBOM." }
+          if (-not ($sbom.components | Where-Object name -eq 'YamlDotNet')) { throw 'NuGet dependency missing in SBOM.' }
+          $payload = @(Get-ChildItem -LiteralPath $extract -File -Recurse | Where-Object Name -ne 'winstate.sbom.json')
+          $inventory = @($sbom.components | Where-Object type -eq 'file')
+          if ($payload.Count -ne $inventory.Count) { throw 'SBOM inventory count mismatch.' }
+          foreach ($file in $inventory) {
+            $full = Join-Path $extract $file.name
+            if ((Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash -ne $file.hashes[0].content) { throw 'SBOM payload hash mismatch.' }
+          }
+          $outsideSbom = Join-Path $PWD "artifacts/WinState-$version-win-x64.sbom.json"
+          if ((Get-FileHash -LiteralPath $outsideSbom).Hash -ne (Get-FileHash -LiteralPath (Join-Path $extract "winstate.sbom.json")).Hash) { throw 'SBOM asset mismatch.' }
           $output = & (Join-Path $extract "winstate.exe") --version
           if ($LASTEXITCODE -ne 0 -or "$output".Trim() -cne "WinState $version") { throw "Версия пакета не совпадает." }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using WinState.Domain.Security;
 
 namespace WinState.App;
 
@@ -17,19 +18,7 @@ internal static class SnapshotFiles
             throw new IOException("Файл наблюдения уже существует. Выберите новый путь.");
     }
 
-    internal static void RejectLinks(string path)
-    {
-        for (string? item = Path.GetFullPath(path); item is not null; item = Path.GetDirectoryName(item))
-        {
-            try
-            {
-                if ((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Ссылки и junctions в путях снимков запрещены.");
-            }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
-        }
-    }
+    internal static void RejectLinks(string path) => SafePaths.RejectLinks(path);
 
     internal static async Task WriteNewAsync(string path, byte[] bytes, CancellationToken token)
     {

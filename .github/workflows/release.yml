@@ -1,9 +1,6 @@
 name: Публикация релиза
 
 on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
   workflow_run:
     workflows: [build]
     types: [completed]
@@ -15,16 +12,19 @@ concurrency:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   package:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.repository == 'Onmaynec/WinState'
     name: Сборка и публикация
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
           fetch-depth: 0
       - name: Подготовка метаданных релиза
         id: meta
@@ -35,19 +35,15 @@ jobs:
           $projectVersion = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
           $commit = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { throw "Не удалось определить commit." }
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_run') {
-            $main = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha').Trim()
-            if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить main.' }
-            if ($commit -ne $main) {
-              "publish=false" >> $env:GITHUB_OUTPUT
-              Write-Host "Проверенный commit больше не является HEAD main."
-              exit 0
-            }
-            $tag = "v$projectVersion"
-          } else {
-            $tag = $env:GITHUB_REF_NAME
-            if ($env:GITHUB_REF_TYPE -ne 'tag' -or -not $tag.StartsWith('v')) { throw 'Ручная публикация разрешена только для тегов v*.' }
+          $main = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить main.' }
+          if ($commit -ne $main -or $commit -ne $env:GITHUB_SHA -or $env:GITHUB_REF -ne 'refs/heads/main') {
+            "publish=false" >> $env:GITHUB_OUTPUT
+            Write-Host "Проверенный commit больше не является исходным HEAD main для attestation."
+            exit 0
           }
+          $tag = "v$projectVersion"
+          if ($projectVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Ожидается стабильная версия X.Y.Z.' }
           $version = $tag.TrimStart('v')
           if ($version -cne $projectVersion) { throw "Тег $tag не соответствует версии $projectVersion." }
 
@@ -86,7 +82,7 @@ jobs:
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "latest=$(((-not $isPrerelease)).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           exit 0
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         if: steps.meta.outputs.publish == 'true'
         with:
           dotnet-version: 8.0.x
@@ -118,23 +114,24 @@ jobs:
             exit 0
           }
           $certificatePath = Join-Path $env:RUNNER_TEMP "winstate-signing.pfx"
-          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
-          $securePassword = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
-          $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword
-          if (-not $certificate -or -not $certificate.HasPrivateKey) {
-            throw "Сертификат Authenticode не импортирован или не содержит private key."
-          }
-          Remove-Item $certificatePath -Force
+          try {
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+            $securePassword = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword
+            if (-not $certificate -or -not $certificate.HasPrivateKey) {
+              throw "Сертификат Authenticode не импортирован или не содержит private key."
+            }
+          } finally { Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue }
           "enabled=true" >> $env:GITHUB_OUTPUT
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
       - name: Сборка Windows x64
         if: steps.meta.outputs.publish == 'true'
         shell: pwsh
-        run: .\scripts\package.ps1 -Runtime win-x64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}'
+        run: .\scripts\package.ps1 -Runtime win-x64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}' -SourceCommit '${{ steps.meta.outputs.commit }}'
       - name: Сборка Windows ARM64
         if: steps.meta.outputs.publish == 'true'
         shell: pwsh
-        run: .\scripts\package.ps1 -Runtime win-arm64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}'
+        run: .\scripts\package.ps1 -Runtime win-arm64 -Version '${{ steps.meta.outputs.version }}' -SigningThumbprint '${{ steps.signing.outputs.thumbprint }}' -SourceCommit '${{ steps.meta.outputs.commit }}'
       - name: Проверка release markers
         if: steps.meta.outputs.publish == 'true'
         shell: pwsh
@@ -142,6 +139,7 @@ jobs:
           foreach ($runtime in @('win-x64', 'win-arm64')) {
             $marker = Get-Content -LiteralPath "artifacts/publish-$runtime/winstate.release.json" -Raw | ConvertFrom-Json
             if ($marker.version -ne '${{ steps.meta.outputs.version }}') { throw "Некорректная версия marker: $runtime" }
+            if ($marker.schemaVersion -ne 2 -or $marker.sourceCommit -cne '${{ steps.meta.outputs.commit }}') { throw 'Некорректный source commit marker.' }
             if ($marker.runtime -ne $runtime) { throw "Некорректный runtime marker: $runtime" }
             $expectedSigning = '${{ steps.signing.outputs.enabled }}' -eq 'true'
             if ([bool]$marker.authenticodeSigned -ne $expectedSigning) { throw "Некорректный Authenticode marker: $runtime" }
@@ -164,13 +162,44 @@ jobs:
         shell: pwsh
         run: |
           Get-Content artifacts/*.zip.sha256 | Set-Content artifacts/SHA256SUMS -Encoding utf8
+      - name: Подписанная provenance (GitHub OIDC / Sigstore)
+        if: steps.meta.outputs.publish == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            artifacts/WinState-${{ steps.meta.outputs.version }}-win-x64.zip
+            artifacts/WinState-${{ steps.meta.outputs.version }}-win-arm64.zip
+            artifacts/WinState-${{ steps.meta.outputs.version }}-win-x64.sbom.json
+            artifacts/WinState-${{ steps.meta.outputs.version }}-win-arm64.sbom.json
+            artifacts/SHA256SUMS
+          create-storage-record: false
+      - name: Проверка подписей и commit перед публикацией
+        if: steps.meta.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.meta.outputs.commit }}
+        run: |
+          $files = @(Get-ChildItem artifacts/*.zip, artifacts/*.sbom.json, artifacts/SHA256SUMS -File)
+          if ($files.Count -ne 5) { throw 'Не все subjects найдены.' }
+          foreach ($file in $files) {
+            gh attestation verify $file.FullName --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref refs/heads/main --source-digest $env:SOURCE_COMMIT --deny-self-hosted-runners --predicate-type 'https://slsa.dev/provenance/v1'
+            if ($LASTEXITCODE -ne 0) { throw "Provenance verification failed: $($file.Name)" }
+          }
+          $env:WINSTATE_GH_PATH = (Get-Command gh -CommandType Application | Select-Object -First 1).Source
+          $exe = Join-Path $PWD 'artifacts/publish-win-x64/winstate.exe'
+          $archive = (Get-ChildItem artifacts/*-win-x64.zip -File).FullName
+          & $exe security verify-release $archive $env:SOURCE_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'WinState CLI provenance verification failed.' }
+          $current = (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha').Trim()
+          if ($LASTEXITCODE -ne 0 -or $current -ne $env:SOURCE_COMMIT) { throw 'main изменился до публикации.' }
       - name: Удаление сертификата из runner store
         if: always() && steps.signing.outputs.enabled == 'true'
         shell: pwsh
         run: Remove-Item 'Cert:\CurrentUser\My\${{ steps.signing.outputs.thumbprint }}' -Force -ErrorAction SilentlyContinue
       - name: Публикация GitHub Release
         if: steps.meta.outputs.publish == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ steps.meta.outputs.commit }}
@@ -179,7 +208,9 @@ jobs:
           prerelease: ${{ steps.meta.outputs.prerelease }}
           make_latest: ${{ steps.meta.outputs.latest }}
           generate_release_notes: false
+          fail_on_unmatched_files: true
           files: |
             artifacts/*.zip
             artifacts/*.sha256
+            artifacts/*.sbom.json
             artifacts/SHA256SUMS

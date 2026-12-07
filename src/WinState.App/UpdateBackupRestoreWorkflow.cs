@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using WinState.Domain.Security;
 
 namespace WinState.App;
 
 /// <summary>Подготавливает безопасное восстановление установки из updater backup.</summary>
 public sealed class UpdateBackupRestoreWorkflow
 {
-    private static readonly string[] PreservedDirectories = { ".winstate", "profiles", "logs" };
+    private static readonly string[] PreservedDirectories = { ".winstate", "profiles", "logs", "updates", "backups", "cache" };
     private readonly string _homeDirectory;
 
     public UpdateBackupRestoreWorkflow(string homeDirectory)
@@ -25,11 +26,17 @@ public sealed class UpdateBackupRestoreWorkflow
         var install = Path.GetFullPath(string.IsNullOrWhiteSpace(installDirectory)
             ? AppContext.BaseDirectory
             : installDirectory);
+        SafePaths.RejectLinks(backup);
+        SafePaths.RejectLinks(install);
+        if (string.Equals(backup, install, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            IsInside(backup, install) || IsInside(install, backup))
+            throw new InvalidDataException("Updater backup и каталог установки должны быть отдельными деревьями.");
         if (!Directory.Exists(backup))
         {
             throw new DirectoryNotFoundException($"Updater backup не найден: {backup}");
         }
 
+        _ = EnumerateSafeFiles(backup, null).ToArray();
         var backupExecutable = Path.Combine(backup, "winstate.exe");
         var backupMarker = Path.Combine(backup, "winstate.release.json");
         if (!File.Exists(backupExecutable) || !File.Exists(backupMarker))
@@ -50,6 +57,7 @@ public sealed class UpdateBackupRestoreWorkflow
         var operationId = $"restore-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
         var operationDirectory = Path.Combine(_homeDirectory, "updates", operationId);
         var safetyBackup = Path.Combine(operationDirectory, "current-installation");
+        SafePaths.RequireNew(operationDirectory);
         Directory.CreateDirectory(operationDirectory);
         await CopyDirectoryAsync(install, safetyBackup, cancellationToken);
 
@@ -69,15 +77,17 @@ public sealed class UpdateBackupRestoreWorkflow
                     "Автоматический запуск restore script поддерживается только в Windows.");
             }
 
-            using var process = Process.Start(new ProcessStartInfo
+            var startInfo = new ProcessStartInfo
             {
-                FileName = "powershell.exe",
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    "WindowsPowerShell", "v1.0", "powershell.exe"),
                 UseShellExecute = false,
-                CreateNoWindow = true,
-                Arguments =
-                    $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" "
-                    + $"-Backup \"{backup}\" -Target \"{install}\" -ParentPid {Environment.ProcessId}"
-            });
+                CreateNoWindow = true
+            };
+            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
+                "-Backup", backup, "-Target", install, "-ParentPid", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+                startInfo.ArgumentList.Add(argument);
+            using var process = Process.Start(startInfo);
             scheduled = process is not null;
             if (!scheduled)
             {
@@ -108,10 +118,7 @@ public sealed class UpdateBackupRestoreWorkflow
 
         var sourcePath = Path.GetFullPath(source);
         var destinationPath = Path.GetFullPath(destination);
-        var files = Directory
-            .EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories)
-            .Where(file => !IsInside(file, destinationPath))
-            .ToArray();
+        var files = EnumerateSafeFiles(sourcePath, destinationPath).ToArray();
 
         Directory.CreateDirectory(destinationPath);
         foreach (var file in files)
@@ -126,9 +133,28 @@ public sealed class UpdateBackupRestoreWorkflow
             var target = Path.Combine(destinationPath, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             await using var input = File.OpenRead(file);
-            await using var output = File.Create(target);
+            SafePaths.RequireNew(target);
+            await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await input.CopyToAsync(output, cancellationToken);
         }
+    }
+
+    private static IEnumerable<string> EnumerateSafeFiles(string root, string? excluded)
+    {
+        SafePaths.RejectLinks(root);
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var folder))
+            foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+            {
+                if (excluded is not null && (string.Equals(path, excluded, OperatingSystem.IsWindows() ?
+                    StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || IsInside(path, excluded)))
+                    continue;
+                if (IsPreserved(Path.GetRelativePath(root, path))) continue;
+                SafePaths.RejectLinks(path);
+                if (Directory.Exists(path)) pending.Push(path);
+                else yield return path;
+            }
     }
 
     private static bool IsInside(string candidate, string directory)
@@ -161,7 +187,18 @@ public sealed class UpdateBackupRestoreWorkflow
         $ErrorActionPreference = 'Stop'
         try {
           Wait-Process -Id $ParentPid -ErrorAction SilentlyContinue
-          $preserve = @('.winstate', 'profiles', 'logs')
+          $preserve = @('.winstate', 'profiles', 'logs', 'updates', 'backups', 'cache')
+          function Assert-Tree([string]$Path, [bool]$SkipPreserved) {
+            $item = Get-Item -LiteralPath $Path -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point.' }
+            if ($item.PSIsContainer) {
+              Get-ChildItem -LiteralPath $Path -Force | ForEach-Object {
+                if (-not $SkipPreserved -or $_.Name -notin $preserve) { Assert-Tree $_.FullName $false }
+              }
+            }
+          }
+          Assert-Tree $Backup $true
+          Assert-Tree $Target $true
           Get-ChildItem -LiteralPath $Backup -Force | ForEach-Object {
             if ($preserve -contains $_.Name) { return }
             $destination = Join-Path $Target $_.Name

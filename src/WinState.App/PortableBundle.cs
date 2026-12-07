@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Text;
+using WinState.Domain.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WinState.Core.Profiles;
@@ -124,6 +126,8 @@ public static class PortableBundle
             if (files.Count >= MaxFiles || !spellings.Add(path))
                 throw new InvalidDataException("Слишком много файлов или конфликт регистра имён.");
             var bytes = await read(path, token);
+            if (SecretGuard.LooksSensitiveValue(Encoding.UTF8.GetString(bytes)))
+                throw new InvalidDataException("Комплект содержит формат потенциального секрета; значение не выводится.");
             total += bytes.Length;
             if (kind == "yaml") yamlTotal += bytes.Length;
             else assetTotal += bytes.Length;

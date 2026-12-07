@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.6.0 — Portable Environment** · справочник пользователя и разработчика.
+**v1.7.0 — Supply Chain Security** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -38,6 +38,7 @@
 - [SQLite-хранилище](STORAGE.md) — миграции и история операций.
 - [Автоматическое обновление](AUTO_UPDATE.md) — проверка пакетов и восстановление установки.
 - [Совместимость и миграции](MIGRATION_POLICY.md) — версии сохраняемых данных.
+- [Supply Chain Security](SUPPLY_CHAIN_SECURITY.md) — подписанная provenance, SBOM, подписи и безопасный updater.
 - [Модель безопасности](SECURITY.md) — границы гарантий, секреты и разрешения.
 
 ## Интерфейс и разработка
@@ -53,6 +54,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.7.0 | [Supply Chain Security](releases/v1.7.0.md) |
 | 1.6.0 | [Portable Environment](releases/v1.6.0.md) |
 | 1.5.0 | [Capture & Drift](releases/v1.5.0.md) |
 | 1.4.0 | [Windows Settings](releases/v1.4.0.md) |

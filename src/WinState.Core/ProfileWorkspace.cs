@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using WinState.Domain.Security;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -62,12 +63,12 @@ internal static class ProfileWorkspaceLoader
             }
             foreach (var entry in doc.Directories)
             {
-                var path = ResolvePath(Required(graph, entry.Path, "workspace.directories.path"), root);
+                var path = ResolvePath(Required(graph, entry.Path, "workspace.directories.path"), root, graph);
                 folders[path] = new(path, State(graph, entry.State));
             }
             foreach (var entry in doc.Files)
             {
-                var path = ResolvePath(Required(graph, entry.Path, "workspace.files.path"), root);
+                var path = ResolvePath(Required(graph, entry.Path, "workspace.files.path"), root, graph);
                 var state = State(graph, entry.State);
                 if (state == "present" && ((entry.Content is not null) == !string.IsNullOrWhiteSpace(entry.Source)))
                     throw new InvalidDataException("Workspace file: укажите ровно одно из content или source.");
@@ -98,17 +99,23 @@ internal static class ProfileWorkspaceLoader
             byte[] bytes;
             if (!string.IsNullOrWhiteSpace(file.Source))
             {
-                source = ResolvePath(Required(graph, file.Source, "workspace.files.source"), root);
+                source = ResolvePath(Required(graph, file.Source, "workspace.files.source"), root, graph);
                 var relative = Path.GetRelativePath(root, source);
                 if (Path.IsPathRooted(relative) || relative == ".." ||
                     relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                     throw new InvalidDataException("Workspace source схемы 2 должен находиться в каталоге профиля.");
                 if (!rawAssets.TryGetValue(source, out var raw))
                 {
+                    SafePaths.RejectLinks(source);
                     var info = new FileInfo(source);
                     if (!info.Exists || info.Length > 16 * 1024 * 1024)
                         throw new InvalidDataException("Workspace source отсутствует или превышает лимит 16 МиБ.");
-                    raw = await File.ReadAllBytesAsync(source, token);
+                    await using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (stream.Length > 16 * 1024 * 1024)
+                        throw new InvalidDataException("Workspace source превышает лимит 16 МиБ.");
+                    raw = new byte[(int)stream.Length];
+                    await stream.ReadExactlyAsync(raw, token);
+                    if (stream.ReadByte() != -1) throw new IOException("Workspace source изменился при чтении.");
                     if (raw.Length > 16 * 1024 * 1024)
                         throw new InvalidDataException("Workspace source превышает лимит 16 МиБ.");
                     rawAssets[source] = raw;
@@ -130,6 +137,8 @@ internal static class ProfileWorkspaceLoader
                 content = graph.Expand(content ?? string.Empty);
                 bytes = utf8.GetBytes(content);
             }
+            if (SecretGuard.LooksSensitiveValue(Encoding.UTF8.GetString(bytes)))
+                throw new InvalidDataException("Workspace source/content содержит формат потенциального секрета.");
             sum += bytes.Length;
             if (sum > 64 * 1024 * 1024)
                 throw new InvalidDataException("Workspace payload превышает суммарный лимит 64 МиБ.");
@@ -158,9 +167,9 @@ internal static class ProfileWorkspaceLoader
         return value;
     }
 
-    private static string ResolvePath(string path, string root)
+    private static string ResolvePath(string path, string root, ProfileSourceGraph graph)
     {
-        var expanded = Environment.ExpandEnvironmentVariables(path);
+        var expanded = SecretGuard.ExpandEnvironmentPath(path, graph.Secrets.Select(secret => secret.EnvironmentVariable));
         if (expanded == "~")
             expanded = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         else if (expanded.StartsWith("~/", StringComparison.Ordinal) || expanded.StartsWith("~\\", StringComparison.Ordinal))

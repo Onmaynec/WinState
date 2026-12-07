@@ -1,4 +1,5 @@
 using System.Text;
+using WinState.Domain.Security;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WinState.Domain.Planning;
@@ -296,7 +297,8 @@ public sealed class CaptureWorkflow
             var normalized = pair.Key.Replace('-', '_').ToUpperInvariant();
             var value = pair.Value ?? string.Empty;
             if (!SafeLiteral(pair.Key) || !SafeLiteral(value) || pair.Key.Contains('=') ||
-                SensitiveMarkers.Any(marker => normalized.Contains(marker, StringComparison.Ordinal)))
+                SensitiveMarkers.Any(marker => normalized.Contains(marker, StringComparison.Ordinal)) ||
+                SecretGuard.IsSensitiveName(pair.Key) || SecretGuard.LooksSensitiveValue(value))
             {
                 skippedSensitive++;
                 continue;

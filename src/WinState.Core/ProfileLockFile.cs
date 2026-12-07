@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using WinState.Domain.Security;
 
 namespace WinState.Core.Profiles;
 
@@ -53,6 +54,7 @@ public static class ProfileLockFile
 
     public static async Task VerifyAsync(LoadedProfile loaded, string path, CancellationToken token)
     {
+        SafePaths.RejectLinks(path);
         if (!File.Exists(path))
             throw new FileNotFoundException("Lock-файл не найден. Сначала выполните winstate profile lock.", path);
         if (new FileInfo(path).Length > 1024 * 1024)
@@ -72,20 +74,25 @@ public static class ProfileLockFile
     public static async Task<string> WriteAsync(LoadedProfile loaded, CancellationToken token)
     {
         var path = GetPath(loaded.SourceGraph!.RootPath);
+        SafePaths.RejectLinks(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var ownsTemporary = false;
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(Create(loaded), JsonOptions);
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 4096, FileOptions.WriteThrough))
             {
+                ownsTemporary = true;
                 await stream.WriteAsync(bytes, token);
                 stream.Flush(flushToDisk: true);
             }
             token.ThrowIfCancellationRequested();
+            SafePaths.RejectLinks(path);
             File.Move(temporary, path, overwrite: true);
+            ownsTemporary = false;
             return path;
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally { if (ownsTemporary) File.Delete(temporary); }
     }
 }
