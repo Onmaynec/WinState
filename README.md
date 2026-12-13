@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v2.5.0 — Fleet Dashboard** · Safe, declarative management of Windows configuration and developer workspaces as code.
+**v2.6.0 — Fleet Deployment** · Safe, declarative management of Windows configuration and developer workspaces as code.
 
 WinState stores the desired state of a computer in a YAML profile, compares it with the observed state, builds an execution plan, and applies changes only after explicit confirmation. Every operation is verified. Reversible operations use checkpoints and recovery.
 
@@ -59,6 +59,7 @@ Examples use `winstate` as the executable name. If it is not on PATH, use `.\win
 
 | Release | Capability | Guide |
 |---|---|---|
+| 2.6.0 | Fleet Deployment: verifiable agent configuration, read-only probe, bounded execution, scheduler guidance | [Fleet Deployment](docs/FLEET_DEPLOYMENT.md) |
 | 2.5.0 | Fleet Dashboard: local read-only web dashboard, device overview, filters, report history, session capability | [Fleet Dashboard](docs/FLEET_DASHBOARD.md) |
 | 2.4.0 | Fleet Observability: overview, heartbeat freshness, journal queries, Prometheus metrics | [Fleet Observability](docs/FLEET_OBSERVABILITY.md) |
 | 2.3.0 | Agent Operations: bounded watch loop, heartbeat, durable outbox, receipt-checked retries | [Agent Operations](docs/AGENT_OPERATIONS.md) |
