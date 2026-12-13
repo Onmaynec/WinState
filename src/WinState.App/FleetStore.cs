@@ -40,6 +40,17 @@ public sealed class FleetStore(string directory)
         return SHA256.HashData(Convert.FromHexString(token));
     }
 
+    public async Task RegisterFileAsync(string device, string token, string path, CancellationToken ct)
+    {
+        SnapshotFiles.RejectLinks(path);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > MaxPolicyBytes) throw new InvalidDataException("Policy exceeds 64 KiB.");
+        var bytes = new byte[(int)stream.Length];
+        await stream.ReadExactlyAsync(bytes, ct);
+        if (stream.ReadByte() != -1) throw new IOException("Policy changed during read.");
+        await RegisterAsync(device, token, bytes, ct);
+    }
+
     public async Task RegisterAsync(string device, string token, byte[] policy, CancellationToken ct)
     {
         var digest = TokenDigest(token);

@@ -25,11 +25,16 @@ public static class FleetTransport
                 catch (UnauthorizedAccessException) { context.Response.StatusCode = 401; }
                 catch (Exception ex) when (ex is ArgumentException or InvalidDataException or JsonException)
                 { context.Response.StatusCode = 400; }
+                catch (HttpListenerException) { /* Disconnected peer. */ }
                 catch (IOException) { context.Response.StatusCode = 409; }
                 catch (InvalidOperationException) { context.Response.StatusCode = 409; }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 { context.Response.StatusCode = 408; }
-                finally { context.Response.Close(); }
+                finally
+                {
+                    try { context.Response.Close(); }
+                    catch (HttpListenerException) { /* Disconnected peer. */ }
+                }
             }
         }
         finally { listener.Stop(); }

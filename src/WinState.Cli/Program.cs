@@ -105,8 +105,7 @@ internal static class WinStateCli
             or JsonException
             or WinState.Domain.Providers.ProcessTerminationException
             or System.ComponentModel.Win32Exception
-            or System.Net.Http.HttpRequestException
-            or System.Net.HttpListenerException)
+            or System.Net.Http.HttpRequestException)
         {
             Console.Error.WriteLine($"[ОШИБКА] {exception.Message}");
             return 4;
@@ -159,8 +158,7 @@ internal static class WinStateCli
         {
             case "register" when args.Count == 4:
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN to a random 32-byte hex credential.");
-                var policy = await File.ReadAllBytesAsync(args[3], token);
-                await store.RegisterAsync(args[2], credential!, policy, token);
+                await store.RegisterFileAsync(args[2], credential!, args[3], token);
                 return 0;
             case "serve" when args.Count == 3 && int.TryParse(args[2], out var port):
                 await FleetTransport.ServeAsync(store, port, token);
