@@ -134,6 +134,13 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $status.revoked -or $status.revision -ne 4) { throw "Lifecycle state mismatch." }
             dotnet $dll fleet report http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml --home (Join-Path $PWD ".ci-agent")
             if ($LASTEXITCODE -ne 10) { throw "New credential rejected." }
+            $agentHome = Join-Path $PWD ".ci-agent-watch"
+            $cycle = dotnet $dll fleet watch http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml 10 1 --home $agentHome | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 10 -or $cycle.status -ne 'violation') { throw "Agent watch failed." }
+            $queue = dotnet $dll fleet agent-status http://127.0.0.1:18871/ ci-pc --home $agentHome | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $queue.pending) { throw "Acknowledged outbox not empty." }
+            $state = dotnet $dll fleet status ci-pc --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $state.lastHeartbeatAt) { throw "Heartbeat missing." }
             $keys = Join-Path $env:RUNNER_TEMP ("winstate-approval-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $keys | Out-Null
             try {

@@ -209,6 +209,15 @@ internal static class WinStateCli
             case "serve" when args.Count == 3 && int.TryParse(args[2], out var port):
                 await FleetTransport.ServeAsync(store, port, token);
                 return 0;
+            case "watch" when args.Count == 7:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                if (!int.TryParse(args[5], out var seconds) || !int.TryParse(args[6], out var runs)) return 2;
+                return await AgentOperations.WatchAsync(new Uri(args[2], UriKind.Absolute), args[3], credential!,
+                    app, args[4], seconds, runs, result => Console.WriteLine(JsonSerializer.Serialize(result, FleetStore.Json)), token);
+            case "agent-status" when args.Count == 4:
+                using (var queue = new AgentOutbox(app.Options.HomeDirectory, new Uri(args[2], UriKind.Absolute), args[3]))
+                    Console.WriteLine(JsonSerializer.Serialize(queue.Status(), FleetStore.Json));
+                return 0;
             case "report" when args.Count == 5:
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
                 var result = await FleetTransport.ReportAsync(new Uri(args[2], UriKind.Absolute), args[3], credential!,
@@ -219,7 +228,7 @@ internal static class WinStateCli
                 Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token, args.Count == 4), FleetStore.Json));
                 return 0;
             default:
-                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem>");
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id>");
                 return 2;
         }
     }
@@ -1181,6 +1190,7 @@ internal static class WinStateCli
           winstate fleet register|serve|report|list  Контур управления устройствами
           winstate fleet devices|status|rotate|revoke|assign|archive  Жизненный цикл устройств
           winstate fleet approve|publish|fetch|stage  Подписанные профили; без apply
+          winstate fleet watch|agent-status           Цикл наблюдения и очередь
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие
