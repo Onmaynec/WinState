@@ -121,6 +121,19 @@ jobs:
             $journal = dotnet $dll fleet list ci-pc --home $root | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or @($journal).Count -ne 1 -or $journal[0].submission.status -ne 'violation') { throw "Fleet journal mismatch." }
             if (Test-Path (Join-Path $PWD "samples/policies/.sandbox")) { throw "Agent mutated workspace." }
+            dotnet $dll fleet revoke ci-pc --home $root
+            if ($LASTEXITCODE -ne 0) { throw "Revocation failed." }
+            dotnet $dll fleet report http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml --home (Join-Path $PWD ".ci-agent")
+            if ($LASTEXITCODE -ne 4) { throw "Revoked credential was accepted." }
+            $env:WINSTATE_FLEET_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            dotnet $dll fleet rotate ci-pc --home $root
+            if ($LASTEXITCODE -ne 0) { throw "Rotation failed." }
+            dotnet $dll fleet assign ci-pc samples/policies/strict.json --home $root
+            if ($LASTEXITCODE -ne 0) { throw "Assignment failed." }
+            $status = dotnet $dll fleet status ci-pc --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $status.revoked -or $status.revision -ne 4) { throw "Lifecycle state mismatch." }
+            dotnet $dll fleet report http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml --home (Join-Path $PWD ".ci-agent")
+            if ($LASTEXITCODE -ne 10) { throw "New credential rejected." }
           } finally {
             Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
             Remove-Item Env:WINSTATE_FLEET_TOKEN -ErrorAction SilentlyContinue

@@ -160,6 +160,29 @@ internal static class WinStateCli
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN to a random 32-byte hex credential.");
                 await store.RegisterFileAsync(args[2], credential!, args[3], token);
                 return 0;
+            case "devices" when args.Count == 2:
+                Console.WriteLine(JsonSerializer.Serialize(await store.DevicesAsync(token), FleetStore.Json));
+                return 0;
+            case "status" when args.Count == 3:
+                Console.WriteLine(JsonSerializer.Serialize(await store.StatusAsync(args[2], token), FleetStore.Json));
+                return 0;
+            case "rotate" when args.Count == 3:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set a new WINSTATE_FLEET_TOKEN.");
+                await store.RotateAsync(args[2], credential!, token);
+                return 0;
+            case "revoke" when args.Count == 3:
+                await store.RevokeAsync(args[2], token);
+                return 0;
+            case "assign" when args.Count == 4:
+                await store.AssignFileAsync(args[2], args[3], token);
+                return 0;
+            case "archive" when args.Count == 4:
+                if (!int.TryParse(args[3], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var days) || days is < 1 or > 3650)
+                    return 2;
+                var archived = await store.ArchiveAsync(args[2], DateTimeOffset.UtcNow.AddDays(-days), token);
+                Console.WriteLine(JsonSerializer.Serialize(new { archived }, FleetStore.Json));
+                return 0;
             case "serve" when args.Count == 3 && int.TryParse(args[2], out var port):
                 await FleetTransport.ServeAsync(store, port, token);
                 return 0;
@@ -169,11 +192,11 @@ internal static class WinStateCli
                     app, args[4], token);
                 Console.WriteLine(JsonSerializer.Serialize(result.Receipt, FleetStore.Json));
                 return result.Assessment.ExitCode;
-            case "list" when args.Count == 3:
-                Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token), FleetStore.Json));
+            case "list" when args.Count == 3 || (args.Count == 4 && args[3] == "--archived"):
+                Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token, args.Count == 4), FleetStore.Json));
                 return 0;
             default:
-                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | list <id>");
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived]");
                 return 2;
         }
     }
@@ -1133,6 +1156,7 @@ internal static class WinStateCli
           winstate validate <профиль>               Проверить полный YAML-профиль
           winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
           winstate fleet register|serve|report|list  Контур управления устройствами
+          winstate fleet devices|status|rotate|revoke|assign|archive  Жизненный цикл устройств
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие
