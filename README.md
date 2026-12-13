@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v2.3.0 — Agent Operations** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v2.4.0 — Fleet Observability** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -54,6 +54,10 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Fleet Observability — v2.4.0
+
+`fleet overview/metrics/query` — локальная сводка, freshness heartbeat и отчётов текущей ревизии, фильтрация журналов и Prometheus textfile metrics. [Руководство](docs/FLEET_OBSERVABILITY.md).
 
 ## Agent Operations — v2.3.0
 

@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v2.3.0 — Agent Operations** · справочник пользователя и разработчика.
+**v2.4.0 — Fleet Observability** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -47,6 +47,7 @@
 - [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
 - [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — прежний интерфейс и обновления.
 - [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
+- [Fleet Observability](FLEET_OBSERVABILITY.md) — сводки, запросы и метрики.
 - [Agent Operations](AGENT_OPERATIONS.md) — heartbeat, наблюдение и надёжная доставка.
 - [Approved Profiles](APPROVED_PROFILES.md) — подписанные комплекты и безопасная доставка.
 - [Fleet Lifecycle](FLEET_LIFECYCLE.md) — ревизии, credentials, архив и эксплуатация.
@@ -60,6 +61,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 2.4.0 | [Fleet Observability](releases/v2.4.0.md) |
 | 2.3.0 | [Agent Operations](releases/v2.3.0.md) |
 | 2.2.0 | [Approved Profiles](releases/v2.2.0.md) |
 | 2.1.0 | [Fleet Lifecycle](releases/v2.1.0.md) |
