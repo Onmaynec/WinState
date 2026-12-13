@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.3.0] — 2026-12-13
+
+- Agent watch with bounded intervals/cycles, authenticated heartbeat and current revision freshness.
+- Single durable pending report per device/origin; receipt validation, retry after transport failure, retained stale observations.
+- Idempotent exact duplicate receipt lookup, including archived reports; conflicting duplicate payload rejected.
+- Local queue status, migration-compatible protocol v2 extension, regression tests and loopback smoke.
+
 ## [2.2.0] — 2026-12-13
 
 - Signed approved source bundles: ECDSA P-256, device binding, monotonic revisions, explicit trusted public key.
