@@ -156,6 +156,27 @@ internal static class WinStateCli
         var credential = Environment.GetEnvironmentVariable("WINSTATE_FLEET_TOKEN");
         switch (args[1].ToLowerInvariant())
         {
+            case "config-init" when args.Count == 8:
+                if (!int.TryParse(args[6], out var configInterval) || !int.TryParse(args[7], out var configRuns)) return 2;
+                var deployment = new AgentDeployment(1, args[3], args[4], Path.GetFullPath(args[5]), configInterval, configRuns);
+                await FleetDeployment.CreateAsync(args[2], deployment, token);
+                return 0;
+            case "config-check" when args.Count == 3:
+                var checkedConfig = await FleetDeployment.ReadAsync(args[2], token);
+                var configCheck = await FleetDeployment.CheckAsync(checkedConfig, app, credential, token);
+                Console.WriteLine(JsonSerializer.Serialize(configCheck, FleetStore.Json));
+                return configCheck.ExitCode;
+            case "probe" when args.Count == 3:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                var probeConfig = await FleetDeployment.ReadAsync(args[2], token);
+                var probe = await FleetDeployment.ProbeAsync(probeConfig, credential!, token);
+                Console.WriteLine(JsonSerializer.Serialize(probe, FleetStore.Json));
+                return probe.ExitCode;
+            case "run-config" when args.Count == 3:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                var runConfig = await FleetDeployment.ReadAsync(args[2], token);
+                return await FleetDeployment.RunAsync(runConfig, credential!, app,
+                    result => Console.WriteLine(JsonSerializer.Serialize(result, FleetStore.Json)), token);
             case "register" when args.Count == 4:
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN to a random 32-byte hex credential.");
                 await store.RegisterFileAsync(args[2], credential!, args[3], token);
@@ -250,7 +271,7 @@ internal static class WinStateCli
                 Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token, args.Count == 4), FleetStore.Json));
                 return 0;
             default:
-                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id> | overview/metrics <freshnessSeconds> | query <id> <active|archived> <status|all> <limit> <hours|0> | dashboard <port> <freshnessSeconds>");
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id> | overview/metrics <freshnessSeconds> | query <id> <active|archived> <status|all> <limit> <hours|0> | dashboard <port> <freshnessSeconds> | config-init <new.json> <origin> <id> <profile> <seconds> <runs> | config-check/probe/run-config <config.json>");
                 return 2;
         }
     }
@@ -1215,6 +1236,7 @@ internal static class WinStateCli
           winstate fleet watch|agent-status           Цикл наблюдения и очередь
           winstate fleet overview|metrics|query       Сводка, метрики, поиск отчётов
           winstate fleet dashboard <port> <seconds>    Локальная веб-панель
+          winstate fleet config-init|config-check|probe|run-config  Развёртывание агента
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие

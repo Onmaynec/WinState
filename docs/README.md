@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v2.5.0 — Fleet Dashboard** · справочник пользователя и разработчика.
+**v2.6.0 — Fleet Deployment** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -47,6 +47,7 @@
 - [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
 - [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — прежний интерфейс и обновления.
 - [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
+- [Fleet Deployment](FLEET_DEPLOYMENT.md) — конфигурация, probe, запуск и планировщик.
 - [Fleet Dashboard](FLEET_DASHBOARD.md) — локальная панель оператора.
 - [Fleet Observability](FLEET_OBSERVABILITY.md) — сводки, запросы и метрики.
 - [Agent Operations](AGENT_OPERATIONS.md) — heartbeat, наблюдение и надёжная доставка.
@@ -62,6 +63,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 2.6.0 | [Fleet Deployment](releases/v2.6.0.md) |
 | 2.5.0 | [Fleet Dashboard](releases/v2.5.0.md) |
 | 2.4.0 | [Fleet Observability](releases/v2.4.0.md) |
 | 2.3.0 | [Agent Operations](releases/v2.3.0.md) |
