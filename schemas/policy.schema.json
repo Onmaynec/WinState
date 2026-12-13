@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WinState monitoring policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "maxDrift",
+    "minResources",
+    "allowedActions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "maxDrift": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "minResources": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "allowedActions": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "enum": [
+          "observe",
+          "snapshot"
+        ]
+      },
+      "contains": {
+        "const": "observe"
+      }
+    }
+  }
+}

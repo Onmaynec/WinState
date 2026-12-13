@@ -64,7 +64,7 @@ internal static class WinStateCli
 
         try
         {
-            var quiet = command == "ui";
+            var quiet = command is "ui" or "policy";
             await using var application = WinStateApplication.Create(invocation.HomeOverride, quiet: quiet);
             return command switch
             {
@@ -74,6 +74,7 @@ internal static class WinStateCli
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
                 "snapshot" => await SnapshotAsync(application, invocation, cancellationToken),
+                "policy" => await PolicyAsync(application, invocation, cancellationToken),
                 "bundle" => await BundleAsync(invocation, cancellationToken),
                 "cache" => await CacheAsync(application, invocation, cancellationToken),
                 "security" => await SecurityAsync(invocation, cancellationToken),
@@ -392,6 +393,48 @@ internal static class WinStateCli
         }
         Console.WriteLine($"[ГОТОВО] SHA-256: {result.Sha256}; байт: {result.SizeBytes}. Артефакт не запускался.");
         return 0;
+    }
+
+    private static async Task<int> PolicyAsync(WinStateApplication application, CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        var action = args.Count > 1 ? args[1].ToLowerInvariant() : "";
+        var valid = (action == "validate" && args.Count == 3) ||
+            ((action is "check" or "record") && args.Count == 4) ||
+            (action == "watch" && args.Count == 6);
+        if (!valid || invocation.AssumeYes || invocation.AllowMachine || !invocation.AutomaticRollback)
+        {
+            Console.Error.WriteLine("Использование: winstate policy validate <policy.json> | check/record <policy.json> <profile.yaml> | watch <policy.json> <profile.yaml> <intervalSeconds> <runs>");
+            return 2;
+        }
+        var interval = 0;
+        var runs = 1;
+        if (action == "watch" && (!int.TryParse(args[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out interval)
+            || interval is < 10 or > 86400 || !int.TryParse(args[5], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out runs)
+            || runs is < 2 or > 100))
+        {
+            Console.Error.WriteLine("Интервал: 10–86400 секунд; число запусков: 2–100.");
+            return 2;
+        }
+        var policy = await MonitoringPolicy.LoadAsync(args[2], token);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        if (action == "validate")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(policy, json));
+            return 0;
+        }
+        var profile = Path.GetFullPath(args[3]);
+        var resultCode = 0;
+        for (var index = 0; index < runs; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (index > 0) await Task.Delay(TimeSpan.FromSeconds(interval), token);
+            var result = await policy.CheckAsync(application, profile, invocation.Variables, action == "record", token);
+            Console.WriteLine(JsonSerializer.Serialize(result, json));
+            if (result.ExitCode == 3) return 3;
+            if (result.ExitCode == 6 || (result.ExitCode == 10 && resultCode == 0)) resultCode = result.ExitCode;
+        }
+        return resultCode;
     }
 
     private static async Task<int> SnapshotAsync(WinStateApplication application, CliInvocation invocation, CancellationToken token)
@@ -1042,6 +1085,9 @@ internal static class WinStateCli
           winstate doctor [--home <путь>]           Проверить конфигурацию и SQLite
           winstate validate <профиль>               Проверить полный YAML-профиль
           winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
+          winstate policy validate <policy.json>     Проверить политику
+          winstate policy check|record <policy.json> <профиль>  Проверить соответствие
+          winstate policy watch <policy.json> <профиль> <секунды> <запуски>  Мониторинг
           winstate snapshot record <профиль>       Сохранить историю соответствия ресурсов
           winstate snapshot list|inspect <id>      История и состав снимков
           winstate snapshot compare <id1> <id2> [отчёт.json] Сравнить статусы ресурсов

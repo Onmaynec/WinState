@@ -1,0 +1,7 @@
+schemaVersion: 2
+metadata:
+  name: Policy sample
+workspace:
+  files:
+    - path: .sandbox/managed.txt
+      content: WinState policy example

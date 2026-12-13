@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.7.0 — Supply Chain Security** · справочник пользователя и разработчика.
+**v1.8.0 — Policies & Automation** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -30,6 +30,7 @@
 | [Workspace Control](WORKSPACE_CONTROL.md) | Git, модули PowerShell, файлы, каталоги и ownership |
 | [Переносимое окружение](PORTABLE_ENVIRONMENT.md) | Проверяемые комплекты и офлайн-кеш |
 | [Capture и Drift](CAPTURE_DRIFT.md) | Снимки, проверка отклонений и отчётность |
+| [Policies & Automation](POLICIES_AUTOMATION.md) | Политики, мониторинг и коды соответствия |
 
 ## Применение, восстановление и безопасность
 
@@ -54,6 +55,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.8.0 | [Policies & Automation](releases/v1.8.0.md) |
 | 1.7.0 | [Supply Chain Security](releases/v1.7.0.md) |
 | 1.6.0 | [Portable Environment](releases/v1.6.0.md) |
 | 1.5.0 | [Capture & Drift](releases/v1.5.0.md) |

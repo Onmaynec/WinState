@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "maxDrift": 0,
+  "minResources": 1,
+  "allowedActions": ["observe"]
+}
