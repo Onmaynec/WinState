@@ -16,7 +16,11 @@ public sealed record FleetSubmission(int SchemaVersion, string ReportId, string 
 public sealed record FleetReceipt(int SchemaVersion, string DeviceId, string ReportId, DateTimeOffset ReceivedAt);
 public sealed record FleetJournalEntry(FleetReceipt Receipt, FleetSubmission Submission);
 public sealed record FleetDeviceStatus(string DeviceId, long Revision, bool Revoked, string PolicySha256,
-    int ActiveReports, int ArchivedReports);
+    int ActiveReports, int ArchivedReports)
+{
+    public DateTimeOffset? LastHeartbeatAt { get; init; }
+}
+public sealed record FleetHeartbeat(int SchemaVersion, string DeviceId, long Revision, DateTimeOffset ReceivedAt);
 
 /// <summary>Локальный реестр. Один сервер и доверенные операторы; операции устройства сериализуются файловой блокировкой.</summary>
 public sealed class FleetStore(string directory)
@@ -26,6 +30,7 @@ public sealed class FleetStore(string directory)
     {
         public bool Revoked { get; init; }
     }
+    public string ApprovalRoot => Path.Combine(_root, "approved-profiles");
     public const int MaxPolicyBytes = 65536;
     public const int MaxSubmissionBytes = 8192;
     public const int MaxReports = 1000;
@@ -198,13 +203,45 @@ public sealed class FleetStore(string directory)
         return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json") : [];
     }
 
+    public async Task<FleetHeartbeat> HeartbeatAsync(string device, string token, CancellationToken ct)
+    {
+        using var gate = Lock(device);
+        var assignment = await AuthenticateAsync(device, token, ct);
+        var heartbeat = new FleetHeartbeat(1, device, assignment.Revision, DateTimeOffset.UtcNow);
+        var path = Path.Combine(DevicePath(device), "heartbeat.json");
+        SnapshotFiles.RejectLinks(path);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".pending";
+        try
+        {
+            await SnapshotFiles.WriteNewAsync(temp, JsonSerializer.SerializeToUtf8Bytes(heartbeat, Json), ct);
+            ct.ThrowIfCancellationRequested();
+            SnapshotFiles.RejectLinks(path);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+        return heartbeat;
+    }
+
+    private async Task<DateTimeOffset?> LastHeartbeatAsync(string device, long revision, CancellationToken ct)
+    {
+        var path = Path.Combine(DevicePath(device), "heartbeat.json");
+        SnapshotFiles.RejectLinks(path);
+        if (!File.Exists(path)) return null;
+        var heartbeat = JsonSerializer.Deserialize<FleetHeartbeat>(await SnapshotFiles.ReadAsync(path, ct), Json)
+            ?? throw new InvalidDataException("Invalid heartbeat.");
+        if (heartbeat.SchemaVersion != 1 || heartbeat.DeviceId != device || heartbeat.Revision < 1 ||
+            heartbeat.Revision > revision) throw new InvalidDataException("Invalid heartbeat identity.");
+        return heartbeat.Revision == revision ? heartbeat.ReceivedAt : null;
+    }
+
     public async Task<FleetDeviceStatus> StatusAsync(string device, CancellationToken ct)
     {
         using var gate = Lock(device);
         var registration = await ReadRegistrationAsync(device, ct);
         return new(device, registration.Assignment.Revision, registration.Revoked, registration.Assignment.PolicySha256,
             ReportFiles(ReportDirectory(device, false)).Take(MaxReports + 1).Count(),
-            ReportFiles(ReportDirectory(device, true)).Take(MaxArchivedReports + 1).Count());
+            ReportFiles(ReportDirectory(device, true)).Take(MaxArchivedReports + 1).Count())
+        { LastHeartbeatAt = await LastHeartbeatAsync(device, registration.Assignment.Revision, ct) };
     }
 
     public async Task<IReadOnlyList<FleetDeviceStatus>> DevicesAsync(CancellationToken ct)
@@ -227,9 +264,23 @@ public sealed class FleetStore(string directory)
     {
         using var gate = Lock(device);
         var assignment = await AuthenticateAsync(device, token, ct);
-        if (submission.SchemaVersion != 2 || submission.Revision != assignment.Revision ||
-            !Guid.TryParseExact(submission.ReportId, "N", out var id) ||
-            submission.ReportId != id.ToString("N") || submission.PolicySha256 != assignment.PolicySha256 ||
+        if (submission.SchemaVersion != 2 || !Guid.TryParseExact(submission.ReportId, "N", out var id) ||
+            submission.ReportId != id.ToString("N"))
+            throw new InvalidDataException("Invalid report identity.");
+        var reports = ReportDirectory(device, false);
+        var archive = ReportDirectory(device, true);
+        var activePath = Path.Combine(reports, submission.ReportId + ".json");
+        var archivedPath = Path.Combine(archive, submission.ReportId + ".json");
+        // An identical retry is a receipt lookup, never a new write. Auth is still mandatory.
+        foreach (var existing in new[] { activePath, archivedPath })
+        {
+            SnapshotFiles.RejectLinks(existing);
+            if (!File.Exists(existing)) continue;
+            var prior = await ReadEntryAsync(existing, device, ct);
+            if (prior.Submission != submission) throw new IOException("Report ID already used by different content.");
+            return prior.Receipt;
+        }
+        if (submission.Revision != assignment.Revision || submission.PolicySha256 != assignment.PolicySha256 ||
             submission.Status is not ("compliant" or "violation" or "incomplete" or "invalid") ||
             new[] { submission.Matched, submission.Drift, submission.Blocked, submission.Unknown }.Any(n => n < 0 || n > 1000000))
             throw new InvalidDataException("Invalid or stale fleet report.");
@@ -241,14 +292,11 @@ public sealed class FleetStore(string directory)
                 (submission.Status == "compliant") != (submission.Drift <= policy.MaxDrift))
                 throw new InvalidDataException("Inconsistent policy result.");
         }
-        var reports = ReportDirectory(device, false);
-        var archive = ReportDirectory(device, true);
-        var archivedPath = Path.Combine(archive, submission.ReportId + ".json");
         SnapshotFiles.RequireNew(archivedPath);
         if (ReportFiles(reports).Take(MaxReports).Count() >= MaxReports)
             throw new InvalidOperationException("Device report quota reached.");
         var receipt = new FleetReceipt(1, device, submission.ReportId, DateTimeOffset.UtcNow);
-        await SnapshotFiles.WriteNewAsync(Path.Combine(reports, submission.ReportId + ".json"),
+        await SnapshotFiles.WriteNewAsync(activePath,
             JsonSerializer.SerializeToUtf8Bytes(new FleetJournalEntry(receipt, submission), Json), ct);
         return receipt;
     }

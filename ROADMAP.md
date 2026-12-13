@@ -18,7 +18,9 @@ WinState — безопасное декларативное управлени�
 | 1.9.0 | Эксплуатационная готовность (ветка релиза) | Исходный контракт SDK v1, структурный аудит, матрица Windows Server и нагрузочные регрессии |
 | 2.0.0 | Распределённая инфраструктура (первый контур) | Loopback server, авторизованные устройства, доставка политики, read-only отчёт и журнал |
 | 2.1.0 | Fleet lifecycle (ветка релиза) | Ротация/отзыв credentials, ревизии, inventory, архив и инструкция по deployment |
-| 2.2.0 | Approved profiles | Проверяемый граф утверждённых профилей, подписи и staged review без unattended apply |
+| 2.2.0 | Approved profiles (ветка релиза) | Подписанный device-bound bundle, монотонные ревизии, доставка и staged review |
+| 2.3.0 | Agent Operations (ветка релиза) | Foreground watch, heartbeat, durable outbox, idempotent receipt, диагностика |
+| 2.4.0 | Fleet Observability | Сводный обзор, freshness, фильтрация журналов и экспорт метрик |
 
 ## Инварианты
 

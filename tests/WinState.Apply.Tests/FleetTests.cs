@@ -91,7 +91,11 @@ public sealed class FleetTests
             await Assert.ThrowsAsync<InvalidDataException>(() => store.AcceptAsync("pc-1", Token, report with { PolicySha256 = "invalid" }, ct));
             var receipt = await store.AcceptAsync("pc-1", Token, report, ct);
             Assert.Equal(report.ReportId, receipt.ReportId);
-            await Assert.ThrowsAsync<IOException>(() => store.AcceptAsync("pc-1", Token, report, ct));
+            Assert.Equal(receipt, await store.AcceptAsync("pc-1", Token, report, ct));
+            await Assert.ThrowsAsync<IOException>(() => store.AcceptAsync("pc-1", Token, report with { Matched = 2 }, ct));
+            var heartbeat = await store.HeartbeatAsync("pc-1", Token, ct);
+            Assert.Equal(heartbeat.ReceivedAt, (await store.StatusAsync("pc-1", ct)).LastHeartbeatAt);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => store.HeartbeatAsync("pc-1", Other, ct));
             var item = Assert.Single(await new FleetStore(root).ListAsync("pc-1", ct));
             Assert.Equal(report, item.Submission);
             var registration = await File.ReadAllTextAsync(Path.Combine(root, "device-pc-1", "registration.json"), ct);

@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v2.1.0 — Fleet Lifecycle** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v2.3.0 — Agent Operations** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -54,6 +54,14 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Agent Operations — v2.3.0
+
+`fleet watch` — ограниченный read-only цикл, heartbeat, durable outbox, повторная доставка с тем же report ID и проверкой receipt. [Руководство](docs/AGENT_OPERATIONS.md).
+
+## Approved Profiles — v2.2.0
+
+`fleet approve/publish/fetch/stage` — подписанный комплект YAML и его зависимостей, привязанный к устройству и монотонной ревизии. Локальный доверенный ключ обязателен. Распаковка в отдельный staging, без автоматического apply. [Руководство](docs/APPROVED_PROFILES.md).
 
 ## Fleet Lifecycle — v2.1.0
 

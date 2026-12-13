@@ -39,7 +39,7 @@ public static class ArtifactSignature
     private static ArtifactSignatureResult Result(ECDsa key, byte[] hash) =>
         new(Convert.ToHexString(hash).ToLowerInvariant(), SnapshotFiles.Sha256(key.ExportSubjectPublicKeyInfo()));
 
-    private static async Task<ECDsa> ReadKeyAsync(string path, bool privateRequired, CancellationToken token)
+    internal static async Task<ECDsa> ReadKeyAsync(string path, bool privateRequired, CancellationToken token)
     {
         SafePaths.RejectLinks(path);
         if (new FileInfo(path).Length > MaxKey) throw new InvalidDataException("PEM превышает допустимый размер.");

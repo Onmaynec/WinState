@@ -160,6 +160,29 @@ internal static class WinStateCli
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN to a random 32-byte hex credential.");
                 await store.RegisterFileAsync(args[2], credential!, args[3], token);
                 return 0;
+            case "approve" when args.Count == 7:
+                if (!long.TryParse(args[3], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var revision) || revision < 1) return 2;
+                await ApprovedProfiles.CreateAsync(args[2], revision, args[4], args[5], args[6], token);
+                return 0;
+            case "publish" when args.Count == 5:
+                var state = await store.StatusAsync(args[2], token);
+                if (state.Revoked) throw new InvalidOperationException("Device is revoked.");
+                var published = await ApprovedProfiles.StageAsync(store.ApprovalRoot, args[2],
+                    await ApprovedProfiles.ReadPackageAsync(args[3], token), args[4], token);
+                Console.WriteLine(JsonSerializer.Serialize(published, FleetStore.Json));
+                return 0;
+            case "stage" when args.Count == 5:
+                var staged = await ApprovedProfiles.StageAsync(Path.Combine(app.Options.HomeDirectory, "approved"),
+                    args[2], await ApprovedProfiles.ReadPackageAsync(args[3], token), args[4], token);
+                Console.WriteLine(JsonSerializer.Serialize(staged, FleetStore.Json));
+                return 0;
+            case "fetch" when args.Count == 5:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                var fetched = await FleetTransport.FetchApprovedAsync(new Uri(args[2], UriKind.Absolute), args[3],
+                    credential!, args[4], Path.Combine(app.Options.HomeDirectory, "approved"), token);
+                Console.WriteLine(JsonSerializer.Serialize(fetched, FleetStore.Json));
+                return 0;
             case "devices" when args.Count == 2:
                 Console.WriteLine(JsonSerializer.Serialize(await store.DevicesAsync(token), FleetStore.Json));
                 return 0;
@@ -186,6 +209,15 @@ internal static class WinStateCli
             case "serve" when args.Count == 3 && int.TryParse(args[2], out var port):
                 await FleetTransport.ServeAsync(store, port, token);
                 return 0;
+            case "watch" when args.Count == 7:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                if (!int.TryParse(args[5], out var seconds) || !int.TryParse(args[6], out var runs)) return 2;
+                return await AgentOperations.WatchAsync(new Uri(args[2], UriKind.Absolute), args[3], credential!,
+                    app, args[4], seconds, runs, result => Console.WriteLine(JsonSerializer.Serialize(result, FleetStore.Json)), token);
+            case "agent-status" when args.Count == 4:
+                using (var queue = new AgentOutbox(app.Options.HomeDirectory, new Uri(args[2], UriKind.Absolute), args[3]))
+                    Console.WriteLine(JsonSerializer.Serialize(queue.Status(), FleetStore.Json));
+                return 0;
             case "report" when args.Count == 5:
                 if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
                 var result = await FleetTransport.ReportAsync(new Uri(args[2], UriKind.Absolute), args[3], credential!,
@@ -196,7 +228,7 @@ internal static class WinStateCli
                 Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token, args.Count == 4), FleetStore.Json));
                 return 0;
             default:
-                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived]");
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id>");
                 return 2;
         }
     }
@@ -1157,6 +1189,8 @@ internal static class WinStateCli
           winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
           winstate fleet register|serve|report|list  Контур управления устройствами
           winstate fleet devices|status|rotate|revoke|assign|archive  Жизненный цикл устройств
+          winstate fleet approve|publish|fetch|stage  Подписанные профили; без apply
+          winstate fleet watch|agent-status           Цикл наблюдения и очередь
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие

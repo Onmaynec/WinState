@@ -134,6 +134,41 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $status.revoked -or $status.revision -ne 4) { throw "Lifecycle state mismatch." }
             dotnet $dll fleet report http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml --home (Join-Path $PWD ".ci-agent")
             if ($LASTEXITCODE -ne 10) { throw "New credential rejected." }
+            $agentHome = Join-Path $PWD ".ci-agent-watch"
+            $cycle = dotnet $dll fleet watch http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml 10 1 --home $agentHome | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 10 -or $cycle.status -ne 'violation') { throw "Agent watch failed." }
+            $queue = dotnet $dll fleet agent-status http://127.0.0.1:18871/ ci-pc --home $agentHome | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $queue.pending) { throw "Acknowledged outbox not empty." }
+            $state = dotnet $dll fleet status ci-pc --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $state.lastHeartbeatAt) { throw "Heartbeat missing." }
+            $keys = Join-Path $env:RUNNER_TEMP ("winstate-approval-" + [Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $keys | Out-Null
+            try {
+              $key = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+              try {
+                [IO.File]::WriteAllText((Join-Path $keys "private.pem"), $key.ExportPkcs8PrivateKeyPem())
+                [IO.File]::WriteAllText((Join-Path $keys "public.pem"), $key.ExportSubjectPublicKeyInfoPem())
+              } finally { $key.Dispose() }
+              $zip = Join-Path $keys "profile.zip"
+              $wsa = Join-Path $keys "profile.wsa"
+              $public = Join-Path $keys "public.pem"
+              dotnet $dll bundle pack samples/policies/workspace.yaml $zip
+              if ($LASTEXITCODE -ne 0) { throw "Approval bundle failed." }
+              dotnet $dll fleet approve ci-pc 1 $zip (Join-Path $keys "private.pem") $wsa
+              if ($LASTEXITCODE -ne 0) { throw "Approval signing failed." }
+              dotnet $dll fleet publish ci-pc $wsa $public --home $root
+              if ($LASTEXITCODE -ne 0) { throw "Approval publication failed." }
+              $agent = Join-Path $PWD ".ci-agent"
+              $receipt = dotnet $dll fleet fetch http://127.0.0.1:18871/ ci-pc $public --home $agent | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $receipt.revision -ne 1 -or -not (Test-Path -LiteralPath $receipt.profilePath)) { throw "Approval delivery failed." }
+              if (Test-Path -LiteralPath (Join-Path (Split-Path $receipt.profilePath) ".sandbox")) { throw "Approval applied a resource." }
+              dotnet $dll fleet fetch http://127.0.0.1:18871/ ci-pc $public --home $agent
+              if ($LASTEXITCODE -ne 4) { throw "Approval replay was accepted." }
+              dotnet $dll fleet revoke ci-pc --home $root
+              if ($LASTEXITCODE -ne 0) { throw "Approval revocation failed." }
+              dotnet $dll fleet fetch http://127.0.0.1:18871/ ci-pc $public --home (Join-Path $PWD ".ci-denied-agent")
+              if ($LASTEXITCODE -ne 4) { throw "Revoked device fetched an approval." }
+            } finally { Remove-Item -LiteralPath $keys -Recurse -Force }
           } finally {
             Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
             Remove-Item Env:WINSTATE_FLEET_TOKEN -ErrorAction SilentlyContinue

@@ -2,6 +2,20 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.3.0] — 2026-12-13
+
+- Agent watch with bounded intervals/cycles, authenticated heartbeat and current revision freshness.
+- Single durable pending report per device/origin; receipt validation, retry after transport failure, retained stale observations.
+- Idempotent exact duplicate receipt lookup, including archived reports; conflicting duplicate payload rejected.
+- Local queue status, migration-compatible protocol v2 extension, regression tests and loopback smoke.
+
+## [2.2.0] — 2026-12-13
+
+- Signed approved source bundles: ECDSA P-256, device binding, monotonic revisions, explicit trusted public key.
+- Fleet approve/publish/fetch/stage; authenticated delivery over existing HTTPS deployment, bounded packages.
+- Atomic staging and source graph validation; replay/rollback rejection against retained local ledger. No unattended apply.
+- Regression tests for wrong key, tampering, device mismatch and old revisions; operational guide.
+
 ## [2.1.0] — 2026-12-13
 
 - Локальное управление Fleet: devices/status, rotate/revoke, assign, archive/list --archived.
