@@ -30,3 +30,5 @@ JSON schemaVersion 1: версия WinState, версия контракта, п
 Нагрузочная регрессия не измеряет latency/SLA. Hosted Windows Server не эквивалентен Windows 10/11; результаты матрицы не подтверждают клиентскую совместимость. Сохраняются прежние ограничения rollback, profile lock и доверенных путей. Динамическая загрузка провайдеров и сетевой агент не включены.
 
 [SDK](PROVIDERS.md) · [Безопасность](SECURITY.md) · [Дорожная карта](../ROADMAP.md)
+
+Windows Server 2022 hosted runner не содержит WinGet: WinGet-зависимые вертикальные Capture/Drift и extended Capture выполняются на Server 2025. Остальные Windows-проверки остаются в обеих ветках матрицы. Это не подтверждает поддержку WinGet на Server 2022.

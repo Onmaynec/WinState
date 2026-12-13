@@ -317,8 +317,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $winget = winget --version
-          if ($LASTEXITCODE -ne 0) { throw "winget недоступен." }
+          if ('${{ matrix.os }}' -eq 'windows-2025') {
+            $winget = winget --version
+            if ($LASTEXITCODE -ne 0) { throw "winget недоступен." }
+          } else {
+            $winget = "Not required on Server 2022; WinGet-dependent Capture covered on Server 2025"
+            Write-Host "::notice::$winget"
+          }
           $dism = dism.exe /Online /Get-Features /Format:Table /English | Select-Object -First 12
           if ($LASTEXITCODE -ne 0) { throw "DISM inventory завершился ошибкой." }
           $sc = sc.exe query EventLog | Select-Object -First 8
@@ -393,7 +398,7 @@ jobs:
           if (-not $changes.isConclusive -or @($changes.differences).Count -ne 2 -or @($changes.differences | Where-Object change -ne 'resolved').Count -ne 0) { throw 'Некорректное сравнение.' }
           exit 0 # Код 10 у compare ожидаем и проверен выше.
       - name: Вертикальная проверка Capture и Drift
-        if: runner.os == 'Windows'
+        if: matrix.os == 'windows-2025'
         shell: pwsh
         run: |
           $stateHome = Join-Path $PWD ".ci-winstate"
@@ -413,7 +418,7 @@ jobs:
           $drift = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
           if ($drift.hasDrift) { throw "JSON-отчёт сообщил об отклонениях." }
       - name: Проверка расширенного Capture Windows Settings
-        if: runner.os == 'Windows'
+        if: matrix.os == 'windows-2025'
         shell: pwsh
         run: |
           $stateHome = Join-Path $PWD ".ci-winstate"
