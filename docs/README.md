@@ -1,66 +1,66 @@
-# Документация WinState
+# WinState Documentation
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v2.5.0 — Fleet Dashboard** · справочник пользователя и разработчика.
+**v2.5.0 — Fleet Dashboard** · User and developer reference.
 
-[Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
+[Project home](../README.md) · [Releases](https://github.com/Onmaynec/WinState/releases) · [Roadmap](../ROADMAP.md)
 
-Начните с диагностики и проверки YAML-профиля. Изучите план до применения, а для восстановления используйте журнал транзакций.
+Start by running diagnostics and validating a YAML profile. Review the execution plan before applying it. Use the transaction journal when investigating or recovering an interrupted operation.
 
-## Начало работы
+## Getting started
 
-| Руководство | Содержание |
+| Guide | Contents |
 |---|---|
-| [Быстрый запуск](../README.md#быстрый-запуск-на-windows) | Готовые пакеты, сборка из кода, диагностика |
-| [Формат профиля](PROFILE_FORMAT.md) | YAML, metadata, настройки, переменные и ресурсы |
-| [Profile Engine](PROFILE_ENGINE.md) | Наследование, разрешение переменных и нормализация |
-| [Profile Engine 2.0](releases/v1.2.0.md) | Модули, overlays, Workspace, lock и secret refs |
-| [Forge 2.0](TERMINAL_UI.md) | Единая панель, поиск и подтверждение плана |
-| [Конфигурация](CONFIGURATION.md) | Пути, режим работы и параметры WinState |
+| [Quick start](../README.md#quick-start-on-windows) | Release packages, source builds, and diagnostics |
+| [Profile format](PROFILE_FORMAT.md) | YAML, metadata, settings, variables, and resources |
+| [Profile Engine](PROFILE_ENGINE.md) | Inheritance, variable resolution, and normalization |
+| [Profile Engine 2.0](releases/v1.2.0.md) | Modules, overlays, Workspace, lock files, and secret references |
+| [Forge 2.0](TERMINAL_UI.md) | Unified terminal interface, search, and plan confirmation |
+| [Configuration](CONFIGURATION.md) | Paths, operating modes, and WinState settings |
 
-## Управление ресурсами
+## Resource management
 
-| Руководство | Содержание |
+| Guide | Contents |
 |---|---|
-| [Environment Provider](ENVIRONMENT_PROVIDER.md) | Переменные User/Machine и PATH |
-| [Пакеты и компоненты Windows](PACKAGES_FEATURES.md) | WinGet, DISM, ограничения отката |
-| [Windows Settings](WINDOWS_SETTINGS.md) | Питание, метрика адаптера, Terminal и шрифты |
-| [Windows System Control](SYSTEM_CONTROL.md) | Реестр, службы, автозагрузка и задачи |
-| [Workspace Control](WORKSPACE_CONTROL.md) | Git, модули PowerShell, файлы, каталоги и ownership |
-| [Переносимое окружение](PORTABLE_ENVIRONMENT.md) | Проверяемые комплекты и офлайн-кеш |
-| [Capture и Drift](CAPTURE_DRIFT.md) | Снимки, проверка отклонений и отчётность |
-| [Policies & Automation](POLICIES_AUTOMATION.md) | Политики, мониторинг и коды соответствия |
+| [Environment Provider](ENVIRONMENT_PROVIDER.md) | User/machine variables and PATH |
+| [Packages & Windows Features](PACKAGES_FEATURES.md) | WinGet, DISM, and rollback boundaries |
+| [Windows Settings](WINDOWS_SETTINGS.md) | Power, adapter metrics, Terminal, and fonts |
+| [Windows System Control](SYSTEM_CONTROL.md) | Registry, services, startup, and scheduled tasks |
+| [Workspace Control](WORKSPACE_CONTROL.md) | Git, PowerShell modules, files, directories, and ownership |
+| [Portable Environment](PORTABLE_ENVIRONMENT.md) | Verifiable bundles and offline cache |
+| [Capture & Drift](CAPTURE_DRIFT.md) | Snapshots, drift detection, and reports |
+| [Policies & Automation](POLICIES_AUTOMATION.md) | Policies, monitoring, and compliance codes |
 
-## Применение, восстановление и безопасность
+## Apply, recovery, and security
 
-- [Unified Apply Engine](APPLY_ENGINE.md) — граф, политики риска, проверка и откат.
-- [Transaction Engine 2.0](releases/v1.1.0.md) — журнал, блокировки, recover, resume и rollback.
-- [SQLite-хранилище](STORAGE.md) — миграции и история операций.
-- [Автоматическое обновление](AUTO_UPDATE.md) — проверка пакетов и восстановление установки.
-- [Совместимость и миграции](MIGRATION_POLICY.md) — версии сохраняемых данных.
-- [Supply Chain Security](SUPPLY_CHAIN_SECURITY.md) — подписанная provenance, SBOM, подписи и безопасный updater.
-- [Модель безопасности](SECURITY.md) — границы гарантий, секреты и разрешения.
+- [Unified Apply Engine](APPLY_ENGINE.md) — execution graph, risk policies, verification, and rollback.
+- [Transaction Engine 2.0](releases/v1.1.0.md) — journal, locking, recovery, resume, and rollback.
+- [SQLite Storage](STORAGE.md) — migrations and operation history.
+- [Automatic Updates](AUTO_UPDATE.md) — package verification and installation recovery.
+- [Compatibility & Migrations](MIGRATION_POLICY.md) — persisted-data versioning.
+- [Supply Chain Security](SUPPLY_CHAIN_SECURITY.md) — signed provenance, SBOMs, signatures, and secure updater.
+- [Security Model](SECURITY.md) — security boundaries, secrets, and authorization.
 
-## Интерфейс и разработка
+## Interface and development
 
-- [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
-- [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — прежний интерфейс и обновления.
-- [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
-- [Fleet Dashboard](FLEET_DASHBOARD.md) — локальная панель оператора.
-- [Fleet Observability](FLEET_OBSERVABILITY.md) — сводки, запросы и метрики.
-- [Agent Operations](AGENT_OPERATIONS.md) — heartbeat, наблюдение и надёжная доставка.
-- [Approved Profiles](APPROVED_PROFILES.md) — подписанные комплекты и безопасная доставка.
-- [Fleet Lifecycle](FLEET_LIFECYCLE.md) — ревизии, credentials, архив и эксплуатация.
-- [Distributed Infrastructure](DISTRIBUTED_INFRASTRUCTURE.md) — регистрация, мониторинг и журнал устройств.
-- [Эксплуатационная готовность](PRODUCTION_READINESS.md) — аудит, коды возврата и матрица приёмки.
-- [Контракты провайдеров](PROVIDERS.md) — реализация новых ресурсов.
-- [План реализации](IMPLEMENTATION_PLAN.md) — история этапов и дальнейшее развитие.
-- [Участие в разработке](../CONTRIBUTING.md) — требования к изменениям и тестам.
+- [Terminal UI](TERMINAL_UI.md) — navigation, demo mode, and interface boundaries.
+- [Cyber Nexus & Control Center](CYBER_CONTROL_CENTER.md) — legacy interface and its evolution.
+- [Architecture](ARCHITECTURE.md) — modules, dependencies, and invariants.
+- [Fleet Dashboard](FLEET_DASHBOARD.md) — local operator dashboard.
+- [Fleet Observability](FLEET_OBSERVABILITY.md) — summaries, queries, and metrics.
+- [Agent Operations](AGENT_OPERATIONS.md) — heartbeat, monitoring, and reliable delivery.
+- [Approved Profiles](APPROVED_PROFILES.md) — signed bundles and secure delivery.
+- [Fleet Lifecycle](FLEET_LIFECYCLE.md) — revisions, credentials, archive, and operations.
+- [Distributed Infrastructure](DISTRIBUTED_INFRASTRUCTURE.md) — device registration, monitoring, and reporting.
+- [Production Readiness](PRODUCTION_READINESS.md) — audits, exit codes, and acceptance matrix.
+- [Provider Contracts](PROVIDERS.md) — implementing new resource providers.
+- [Implementation Plan](IMPLEMENTATION_PLAN.md) — completed stages and future development.
+- [Contributing](../CONTRIBUTING.md) — contribution and testing requirements.
 
-## История релизов
+## Release history
 
-| Версия | Руководство |
+| Version | Guide |
 |---|---|
 | 2.5.0 | [Fleet Dashboard](releases/v2.5.0.md) |
 | 2.4.0 | [Fleet Observability](releases/v2.4.0.md) |
@@ -77,9 +77,8 @@
 | 1.3.0 | [Forge 2.0](releases/v1.3.0.md) |
 | 1.2.0 | [Profile Engine 2.0](releases/v1.2.0.md) |
 | 1.1.0 | [Transaction Engine 2.0](releases/v1.1.0.md) |
-| 1.0.1 | [Стабильность и восстановление](releases/v1.0.1.md) |
-| 1.0.0 | [Workspace Control и Recovery](releases/v1.0.0.md) |
-| 0.9.0 | [Переносимое окружение](PORTABLE_ENVIRONMENT.md) | Проверяемые комплекты и офлайн-кеш |
-| [Capture и Drift](releases/v0.9.0.md) |
+| 1.0.1 | [Stability & Recovery](releases/v1.0.1.md) |
+| 1.0.0 | [Workspace Control & Recovery](releases/v1.0.0.md) |
+| 0.9.0 | [Capture & Drift](releases/v0.9.0.md) |
 
-Полный список изменений находится в [CHANGELOG.md](../CHANGELOG.md).
+The complete change history is available in [CHANGELOG.md](../CHANGELOG.md).
