@@ -4,20 +4,32 @@ using System.Text.Json.Serialization;
 
 namespace WinState.App;
 
-public sealed record FleetAssignment(int SchemaVersion, string DeviceId, string PolicySha256, byte[] Policy);
+public sealed record FleetAssignment(int SchemaVersion, string DeviceId, string PolicySha256, byte[] Policy)
+{
+    public long Revision { get; init; } = 1;
+}
 public sealed record FleetSubmission(int SchemaVersion, string ReportId, string PolicySha256,
-    string Status, int Matched, int Drift, int Blocked, int Unknown);
+    string Status, int Matched, int Drift, int Blocked, int Unknown)
+{
+    public long Revision { get; init; } = 1;
+}
 public sealed record FleetReceipt(int SchemaVersion, string DeviceId, string ReportId, DateTimeOffset ReceivedAt);
 public sealed record FleetJournalEntry(FleetReceipt Receipt, FleetSubmission Submission);
+public sealed record FleetDeviceStatus(string DeviceId, long Revision, bool Revoked, string PolicySha256,
+    int ActiveReports, int ArchivedReports);
 
-/// <summary>Локальный реестр центра управления. Каталог должен принадлежать доверенному оператору.</summary>
+/// <summary>Локальный реестр. Один сервер и доверенные операторы; операции устройства сериализуются файловой блокировкой.</summary>
 public sealed class FleetStore(string directory)
 {
     private readonly string _root = Path.GetFullPath(directory);
-    private sealed record DeviceRegistration(string TokenSha256, FleetAssignment Assignment);
+    private sealed record DeviceRegistration(string TokenSha256, FleetAssignment Assignment)
+    {
+        public bool Revoked { get; init; }
+    }
     public const int MaxPolicyBytes = 65536;
     public const int MaxSubmissionBytes = 8192;
     public const int MaxReports = 1000;
+    public const int MaxArchivedReports = 100000;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, PropertyNameCaseInsensitive = false, MaxDepth = 12 };
 
@@ -30,7 +42,6 @@ public sealed class FleetStore(string directory)
     private string DevicePath(string device)
     {
         if (!ValidDevice(device)) throw new ArgumentException("Invalid device ID.");
-        // Prefix avoids reserved Windows file names.
         return Path.Combine(_root, "device-" + device);
     }
 
@@ -40,7 +51,19 @@ public sealed class FleetStore(string directory)
         return SHA256.HashData(Convert.FromHexString(token));
     }
 
-    public async Task RegisterFileAsync(string device, string token, string path, CancellationToken ct)
+    private FileStream Lock(string device, bool create = false)
+    {
+        var path = DevicePath(device);
+        SnapshotFiles.RejectLinks(path);
+        if (create) Directory.CreateDirectory(path);
+        else if (!Directory.Exists(path)) throw new UnauthorizedAccessException("Unknown device.");
+        var lockPath = Path.Combine(path, ".lifecycle.lock");
+        SnapshotFiles.RejectLinks(lockPath);
+        // Never remove this lock file; a different process must open the same inode.
+        return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    private static async Task<byte[]> ReadPolicyAsync(string path, CancellationToken ct)
     {
         SnapshotFiles.RejectLinks(path);
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -48,55 +71,168 @@ public sealed class FleetStore(string directory)
         var bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes, ct);
         if (stream.ReadByte() != -1) throw new IOException("Policy changed during read.");
-        await RegisterAsync(device, token, bytes, ct);
+        _ = MonitoringPolicy.Parse(bytes);
+        return bytes;
     }
+
+    public async Task RegisterFileAsync(string device, string token, string path, CancellationToken ct)
+        => await RegisterAsync(device, token, await ReadPolicyAsync(path, ct), ct);
 
     public async Task RegisterAsync(string device, string token, byte[] policy, CancellationToken ct)
     {
         var digest = TokenDigest(token);
         _ = MonitoringPolicy.Parse(policy);
+        using var gate = Lock(device, create: true);
         var path = Path.Combine(DevicePath(device), "registration.json");
-        var assignment = new FleetAssignment(1, device, SnapshotFiles.Sha256(policy), policy);
+        var assignment = new FleetAssignment(2, device, SnapshotFiles.Sha256(policy), policy);
         var registration = new DeviceRegistration(Convert.ToHexString(digest), assignment);
         await SnapshotFiles.WriteNewAsync(path, JsonSerializer.SerializeToUtf8Bytes(registration, Json), ct);
     }
 
     public static void ValidateAssignment(FleetAssignment assignment, string device)
     {
-        if (assignment.SchemaVersion != 1 || assignment.DeviceId != device ||
+        if (assignment.SchemaVersion is not (1 or 2) || assignment.Revision < 1 ||
+            (assignment.SchemaVersion == 1 && assignment.Revision != 1) || assignment.DeviceId != device ||
             assignment.Policy is null || assignment.Policy.Length > MaxPolicyBytes ||
             assignment.PolicySha256 != SnapshotFiles.Sha256(assignment.Policy))
             throw new InvalidDataException("Invalid policy assignment.");
         _ = MonitoringPolicy.Parse(assignment.Policy);
     }
 
-    public async Task<FleetAssignment> GetAssignmentAsync(string device, string token, CancellationToken ct)
+    private async Task<DeviceRegistration> ReadRegistrationAsync(string device, CancellationToken ct)
     {
-        var presented = TokenDigest(token);
+        var path = Path.Combine(DevicePath(device), "registration.json");
         DeviceRegistration registration;
         try
         {
-            registration = JsonSerializer.Deserialize<DeviceRegistration>(
-                await SnapshotFiles.ReadAsync(Path.Combine(DevicePath(device), "registration.json"), ct), Json)
+            registration = JsonSerializer.Deserialize<DeviceRegistration>(await SnapshotFiles.ReadAsync(path, ct), Json)
                 ?? throw new InvalidDataException("Invalid registration.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         { throw new UnauthorizedAccessException("Invalid device credential."); }
-        if (!ValidToken(registration.TokenSha256) ||
+        if (!ValidToken(registration.TokenSha256) || registration.Assignment is null)
+            throw new InvalidDataException("Invalid registration.");
+        ValidateAssignment(registration.Assignment, device);
+        return registration;
+    }
+
+    private async Task<FleetAssignment> AuthenticateAsync(string device, string token, CancellationToken ct)
+    {
+        var presented = TokenDigest(token);
+        var registration = await ReadRegistrationAsync(device, ct);
+        if (registration.Revoked ||
             !CryptographicOperations.FixedTimeEquals(presented, Convert.FromHexString(registration.TokenSha256)))
             throw new UnauthorizedAccessException("Invalid device credential.");
-        ValidateAssignment(registration.Assignment, device);
-        return registration.Assignment;
+        // Schema-1 registrations from 2.0.0 become revision 1 on the v2 wire.
+        return registration.Assignment with { SchemaVersion = 2 };
+    }
+
+    public async Task<FleetAssignment> GetAssignmentAsync(string device, string token, CancellationToken ct)
+    {
+        using var gate = Lock(device);
+        return await AuthenticateAsync(device, token, ct);
+    }
+
+    private static long NextRevision(FleetAssignment assignment)
+    {
+        if (assignment.Revision == long.MaxValue) throw new InvalidOperationException("Revision exhausted.");
+        return assignment.Revision + 1;
+    }
+
+    private async Task SaveRegistrationAsync(string device, DeviceRegistration registration, CancellationToken ct)
+    {
+        var path = Path.Combine(DevicePath(device), "registration.json");
+        SnapshotFiles.RejectLinks(path);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".pending";
+        try
+        {
+            await SnapshotFiles.WriteNewAsync(temporary, JsonSerializer.SerializeToUtf8Bytes(registration, Json), ct);
+            ct.ThrowIfCancellationRequested();
+            SnapshotFiles.RejectLinks(path);
+            // Same-directory rename; previous registration remains valid if interrupted before replacement.
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    public async Task RevokeAsync(string device, CancellationToken ct)
+    {
+        using var gate = Lock(device);
+        var current = await ReadRegistrationAsync(device, ct);
+        if (current.Revoked) return;
+        await SaveRegistrationAsync(device, current with { Revoked = true, Assignment = current.Assignment with
+        { SchemaVersion = 2, Revision = NextRevision(current.Assignment) } }, ct);
+    }
+
+    public async Task RotateAsync(string device, string newToken, CancellationToken ct)
+    {
+        var digest = TokenDigest(newToken);
+        using var gate = Lock(device);
+        var current = await ReadRegistrationAsync(device, ct);
+        if (CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(current.TokenSha256)))
+            throw new InvalidOperationException("Use a new device credential.");
+        // Revocation is reversed only by explicit rotation with a different credential.
+        await SaveRegistrationAsync(device, current with { Revoked = false, TokenSha256 = Convert.ToHexString(digest),
+            Assignment = current.Assignment with { SchemaVersion = 2, Revision = NextRevision(current.Assignment) } }, ct);
+    }
+
+    public async Task AssignFileAsync(string device, string path, CancellationToken ct)
+        => await AssignAsync(device, await ReadPolicyAsync(path, ct), ct);
+
+    public async Task AssignAsync(string device, byte[] policy, CancellationToken ct)
+    {
+        _ = MonitoringPolicy.Parse(policy);
+        using var gate = Lock(device);
+        var current = await ReadRegistrationAsync(device, ct);
+        var assignment = new FleetAssignment(2, device, SnapshotFiles.Sha256(policy), policy)
+        { Revision = NextRevision(current.Assignment) };
+        await SaveRegistrationAsync(device, current with { Assignment = assignment }, ct);
+    }
+
+    private string ReportDirectory(string device, bool archived) =>
+        Path.Combine(DevicePath(device), archived ? "archive" : "reports");
+
+    private static IEnumerable<string> ReportFiles(string directory)
+    {
+        SnapshotFiles.RejectLinks(directory);
+        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json") : [];
+    }
+
+    public async Task<FleetDeviceStatus> StatusAsync(string device, CancellationToken ct)
+    {
+        using var gate = Lock(device);
+        var registration = await ReadRegistrationAsync(device, ct);
+        return new(device, registration.Assignment.Revision, registration.Revoked, registration.Assignment.PolicySha256,
+            ReportFiles(ReportDirectory(device, false)).Take(MaxReports + 1).Count(),
+            ReportFiles(ReportDirectory(device, true)).Take(MaxArchivedReports + 1).Count());
+    }
+
+    public async Task<IReadOnlyList<FleetDeviceStatus>> DevicesAsync(CancellationToken ct)
+    {
+        SnapshotFiles.RejectLinks(_root);
+        if (!Directory.Exists(_root)) return [];
+        var statuses = new List<FleetDeviceStatus>();
+        foreach (var path in Directory.EnumerateDirectories(_root, "device-*").OrderBy(p => p, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(path);
+            if (!name.StartsWith("device-", StringComparison.Ordinal) || !ValidDevice(name[7..]))
+                throw new InvalidDataException("Invalid device directory.");
+            statuses.Add(await StatusAsync(name[7..], ct));
+        }
+        return statuses;
     }
 
     public async Task<FleetReceipt> AcceptAsync(string device, string token, FleetSubmission submission, CancellationToken ct)
     {
-        var assignment = await GetAssignmentAsync(device, token, ct);
-        if (submission.SchemaVersion != 1 || !Guid.TryParseExact(submission.ReportId, "N", out var id) ||
+        using var gate = Lock(device);
+        var assignment = await AuthenticateAsync(device, token, ct);
+        if (submission.SchemaVersion != 2 || submission.Revision != assignment.Revision ||
+            !Guid.TryParseExact(submission.ReportId, "N", out var id) ||
             submission.ReportId != id.ToString("N") || submission.PolicySha256 != assignment.PolicySha256 ||
             submission.Status is not ("compliant" or "violation" or "incomplete" or "invalid") ||
             new[] { submission.Matched, submission.Drift, submission.Blocked, submission.Unknown }.Any(n => n < 0 || n > 1000000))
-            throw new InvalidDataException("Invalid fleet report.");
+            throw new InvalidDataException("Invalid or stale fleet report.");
         var policy = MonitoringPolicy.Parse(assignment.Policy);
         var total = (long)submission.Matched + submission.Drift + submission.Blocked + submission.Unknown;
         if (submission.Status is "compliant" or "violation")
@@ -105,9 +241,11 @@ public sealed class FleetStore(string directory)
                 (submission.Status == "compliant") != (submission.Drift <= policy.MaxDrift))
                 throw new InvalidDataException("Inconsistent policy result.");
         }
-        var reports = Path.Combine(DevicePath(device), "reports");
-        SnapshotFiles.RejectLinks(reports);
-        if (Directory.Exists(reports) && Directory.EnumerateFiles(reports, "*.json").Take(MaxReports).Count() >= MaxReports)
+        var reports = ReportDirectory(device, false);
+        var archive = ReportDirectory(device, true);
+        var archivedPath = Path.Combine(archive, submission.ReportId + ".json");
+        SnapshotFiles.RequireNew(archivedPath);
+        if (ReportFiles(reports).Take(MaxReports).Count() >= MaxReports)
             throw new InvalidOperationException("Device report quota reached.");
         var receipt = new FleetReceipt(1, device, submission.ReportId, DateTimeOffset.UtcNow);
         await SnapshotFiles.WriteNewAsync(Path.Combine(reports, submission.ReportId + ".json"),
@@ -115,23 +253,61 @@ public sealed class FleetStore(string directory)
         return receipt;
     }
 
-    public async Task<IReadOnlyList<FleetJournalEntry>> ListAsync(string device, CancellationToken ct)
+    private static async Task<FleetJournalEntry> ReadEntryAsync(string file, string device, CancellationToken ct)
     {
-        var reports = Path.Combine(DevicePath(device), "reports");
-        SnapshotFiles.RejectLinks(reports);
-        if (!Directory.Exists(reports)) return [];
+        var entry = JsonSerializer.Deserialize<FleetJournalEntry>(await SnapshotFiles.ReadAsync(file, ct), Json)
+            ?? throw new InvalidDataException("Invalid fleet journal.");
+        if (entry.Receipt is null || entry.Submission is null || entry.Receipt.SchemaVersion != 1 ||
+            entry.Submission.SchemaVersion is not (1 or 2) || entry.Submission.Revision < 1 ||
+            entry.Receipt.DeviceId != device || entry.Receipt.ReportId != entry.Submission.ReportId ||
+            !Guid.TryParseExact(entry.Receipt.ReportId, "N", out var id) || entry.Receipt.ReportId != id.ToString("N") ||
+            Path.GetFileNameWithoutExtension(file) != entry.Receipt.ReportId)
+            throw new InvalidDataException("Invalid fleet journal identity.");
+        return entry;
+    }
+
+    public async Task<IReadOnlyList<FleetJournalEntry>> ListAsync(string device, CancellationToken ct, bool archived = false)
+    {
+        using var gate = Lock(device);
+        _ = await ReadRegistrationAsync(device, ct);
+        var max = archived ? MaxArchivedReports : MaxReports;
         var entries = new List<FleetJournalEntry>();
-        foreach (var file in Directory.EnumerateFiles(reports, "*.json").Take(MaxReports + 1))
+        foreach (var file in ReportFiles(ReportDirectory(device, archived)).Take(max + 1))
         {
             ct.ThrowIfCancellationRequested();
-            if (entries.Count >= MaxReports) throw new InvalidDataException("Device report quota exceeded.");
-            var entry = JsonSerializer.Deserialize<FleetJournalEntry>(await SnapshotFiles.ReadAsync(file, ct), Json)
-                ?? throw new InvalidDataException("Invalid fleet journal.");
-            if (entry.Receipt.DeviceId != device || entry.Receipt.ReportId != entry.Submission.ReportId ||
-                Path.GetFileNameWithoutExtension(file) != entry.Receipt.ReportId)
-                throw new InvalidDataException("Invalid fleet journal identity.");
-            entries.Add(entry);
+            if (entries.Count >= max) throw new InvalidDataException("Device report quota exceeded.");
+            entries.Add(await ReadEntryAsync(file, device, ct));
         }
-        return entries.OrderByDescending(e => e.Receipt.ReceivedAt).ToArray();
+        return entries.OrderByDescending(e => e.Receipt.ReceivedAt).ThenBy(e => e.Receipt.ReportId, StringComparer.Ordinal).ToArray();
+    }
+
+    public async Task<int> ArchiveAsync(string device, DateTimeOffset before, CancellationToken ct)
+    {
+        using var gate = Lock(device);
+        _ = await ReadRegistrationAsync(device, ct);
+        var archive = ReportDirectory(device, true);
+        var count = ReportFiles(archive).Take(MaxArchivedReports + 1).Count();
+        var selected = new List<string>();
+        foreach (var file in ReportFiles(ReportDirectory(device, false)).Take(MaxReports + 1))
+        {
+            ct.ThrowIfCancellationRequested();
+            var entry = await ReadEntryAsync(file, device, ct);
+            if (entry.Receipt.ReceivedAt < before) selected.Add(file);
+        }
+        if (selected.Count > MaxReports || count + selected.Count > MaxArchivedReports)
+            throw new InvalidOperationException("Archive quota exceeded.");
+        foreach (var file in selected)
+            SnapshotFiles.RequireNew(Path.Combine(archive, Path.GetFileName(file)));
+        if (selected.Count == 0) return 0;
+        Directory.CreateDirectory(archive);
+        foreach (var file in selected)
+        {
+            ct.ThrowIfCancellationRequested();
+            var destination = Path.Combine(archive, Path.GetFileName(file));
+            SnapshotFiles.RejectLinks(file);
+            SnapshotFiles.RequireNew(destination);
+            File.Move(file, destination, overwrite: false);
+        }
+        return selected.Count;
     }
 }

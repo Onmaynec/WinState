@@ -44,7 +44,7 @@ public static class FleetTransport
     {
         var request = context.Request;
         var parts = request.Url?.AbsolutePath.Split('/');
-        if (parts is not { Length: 5 } || parts[1] != "v1" || parts[2] != "devices" ||
+        if (parts is not { Length: 5 } || parts[1] != "v2" || parts[2] != "devices" ||
             !FleetStore.ValidDevice(parts[3]) || request.Url?.Query.Length != 0)
         { context.Response.StatusCode = 404; return; }
         var device = parts[3];
@@ -65,7 +65,7 @@ public static class FleetTransport
             await request.InputStream.ReadExactlyAsync(body, ct);
             using var doc = JsonDocument.Parse(body);
             var expected = new HashSet<string>(["schemaVersion", "reportId", "policySha256", "status",
-                "matched", "drift", "blocked", "unknown"], StringComparer.Ordinal);
+                "matched", "drift", "blocked", "unknown", "revision"], StringComparer.Ordinal);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
                 doc.RootElement.EnumerateObject().Any(p => !expected.Remove(p.Name)) || expected.Count != 0)
                 throw new InvalidDataException("Invalid report fields.");
@@ -94,16 +94,18 @@ public static class FleetTransport
             BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 128 * 1024
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        var prefix = $"v1/devices/{device}/";
+        var prefix = $"v2/devices/{device}/";
         using var response = await client.GetAsync(prefix + "policy", ct);
         response.EnsureSuccessStatusCode();
         var assignment = await response.Content.ReadFromJsonAsync<FleetAssignment>(FleetStore.Json, ct)
             ?? throw new InvalidDataException("No policy assignment.");
         FleetStore.ValidateAssignment(assignment, device);
+        if (assignment.SchemaVersion != 2) throw new InvalidDataException("Fleet protocol v2 required.");
         var policy = MonitoringPolicy.Parse(assignment.Policy);
         var assessment = await policy.CheckAsync(app, profile, null, false, ct);
-        var submission = new FleetSubmission(1, Guid.NewGuid().ToString("N"), assignment.PolicySha256,
-            assessment.Status, assessment.Matched, assessment.Drift, assessment.Blocked, assessment.Unknown);
+        var submission = new FleetSubmission(2, Guid.NewGuid().ToString("N"), assignment.PolicySha256,
+            assessment.Status, assessment.Matched, assessment.Drift, assessment.Blocked, assessment.Unknown)
+        { Revision = assignment.Revision };
         // Buffered JSON guarantees Content-Length; no streaming or remote commands.
         using var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(submission, FleetStore.Json));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");

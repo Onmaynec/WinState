@@ -1,5 +1,7 @@
 # Distributed Infrastructure — initial monitoring plane
 
+> For WinState 2.1+, use [Fleet Lifecycle](FLEET_LIFECYCLE.md): the wire endpoint is /v2/devices/ and the v1 protocol description below is historical. Update server and agents together.
+
 WinState 2.0 provides a foreground server and a one-shot read-only agent in the existing CLI. No Windows service, remote shell, remote apply, or downloaded YAML execution. The operator supplies a trusted local YAML profile; the server assigns only a JSON monitoring policy. The reported compliance is a device claim, not attestation of the actual profile, machine identity or state.
 
 ## Local demonstration
