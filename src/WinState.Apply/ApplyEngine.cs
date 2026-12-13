@@ -816,6 +816,7 @@ public sealed class ApplyEngine
         var byId = new Dictionary<string, PlannedAction>(StringComparer.OrdinalIgnoreCase);
         foreach (var action in items)
         {
+            ProviderContract.ValidateAction(action);
             if (string.IsNullOrWhiteSpace(action.Id) || action.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
                 || action.Id.Contains('/') || action.Id.Contains('\\') || action.Id is "." or "..")
                 throw new InvalidDataException("Недопустимый action id.");

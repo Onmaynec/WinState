@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -102,6 +102,16 @@ jobs:
           if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -cne $sha) { throw "Cache export mismatch." }
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- bundle unpack $zip $dest --home $stateHome
           if ($LASTEXITCODE -eq 0) { throw "Existing destination was accepted." }
+          exit 0
+      - name: Проверка Production Readiness
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD ".ci-readiness"
+          $output = dotnet run --project src/WinState.Cli --configuration Release --no-build -- readiness --home $root
+          if ($LASTEXITCODE -ne 6) { throw "Expected warnings for uninitialized home." }
+          $report = $output | ConvertFrom-Json
+          if (-not $report.passed -or -not $report.hasWarnings -or $report.providerContractVersion -ne 1) { throw "Readiness JSON mismatch." }
+          if (Test-Path -LiteralPath $root) { throw "Readiness created state." }
           exit 0
       - name: Проверка Policies & Automation
         shell: pwsh
