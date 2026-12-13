@@ -147,6 +147,36 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or @($matches).Count -ne 1) { throw "Fleet query mismatch." }
             $metrics = dotnet $dll fleet metrics 3600 --home $root | Out-String
             if ($LASTEXITCODE -ne 0 -or $metrics -notmatch 'winstate_fleet_devices 1' -or $metrics -match 'ci-pc') { throw "Fleet metrics mismatch." }
+            $dashboardLog = Join-Path $env:RUNNER_TEMP ("dashboard-" + [Guid]::NewGuid().ToString("N") + ".txt")
+            $dashboard = Start-Process dotnet -ArgumentList @($dll, 'fleet', 'dashboard', '18872', '3600', '--home', $root) -RedirectStandardOutput $dashboardLog -PassThru
+            try {
+              $url = $null
+              for ($attempt = 0; $attempt -lt 40 -and -not $url; $attempt++) {
+                if ($dashboard.HasExited) { throw "Dashboard process exited." }
+                if (Test-Path -LiteralPath $dashboardLog) {
+                  $url = Get-Content -LiteralPath $dashboardLog | Where-Object { $_ -match '^http://127\.0\.0\.1:18872/#[0-9A-F]{64}$' } | Select-Object -First 1
+                }
+                if (-not $url) { Start-Sleep -Milliseconds 250 }
+              }
+              if (-not $url) { throw "Dashboard did not start." }
+              $base = 'http://127.0.0.1:18872'
+              $headers = @{ Authorization = 'Bearer ' + ($url -split '#',2)[1] }
+              $page = Invoke-WebRequest -Uri "$base/" -SkipHttpErrorCheck
+              if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'Infrastructure overview' -or -not $page.Headers['Content-Security-Policy']) { throw "Dashboard HTML/security headers missing." }
+              $denied = Invoke-WebRequest -Uri "$base/api/overview" -SkipHttpErrorCheck
+              if ($denied.StatusCode -ne 401) { throw "Unauthenticated dashboard access." }
+              $data = Invoke-RestMethod -Uri "$base/api/overview" -Headers $headers
+              if ($data.devices -ne 1 -or $data.violation -ne 1) { throw "Dashboard data mismatch." }
+              $history = Invoke-RestMethod -Uri "$base/api/reports?device=ci-pc&scope=active&status=violation" -Headers $headers
+              if (@($history).Count -lt 1) { throw "Dashboard history missing." }
+              $mutation = Invoke-WebRequest -Uri "$base/api/overview" -Method Post -Headers $headers -SkipHttpErrorCheck
+              if ($mutation.StatusCode -ne 405) { throw "Dashboard accepted mutation." }
+              $cross = Invoke-WebRequest -Uri "$base/api/overview" -Headers @{ Authorization = $headers.Authorization; Origin = 'https://evil.example' } -SkipHttpErrorCheck
+              if ($cross.StatusCode -ne 403) { throw "Dashboard accepted foreign Origin." }
+            } finally {
+              Stop-Process -Id $dashboard.Id -ErrorAction SilentlyContinue
+              Remove-Item -LiteralPath $dashboardLog -ErrorAction SilentlyContinue
+            }
             $keys = Join-Path $env:RUNNER_TEMP ("winstate-approval-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $keys | Out-Null
             try {
