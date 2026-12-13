@@ -360,16 +360,27 @@ jobs:
             $winget = "Not required on Server 2022; WinGet-dependent Capture covered on Server 2025"
             Write-Host "::notice::$winget"
           }
-          $dism = dism.exe /Online /Get-Features /Format:Table /English | Select-Object -First 12
-          if ($LASTEXITCODE -ne 0) { throw "DISM inventory завершился ошибкой." }
-          $sc = sc.exe query EventLog | Select-Object -First 8
-          if ($LASTEXITCODE -ne 0) { throw "Service Control Manager недоступен." }
-          $tasks = schtasks.exe /Query /FO LIST | Select-Object -First 8
-          if ($LASTEXITCODE -ne 0) { throw "Task Scheduler недоступен." }
+          # Capture complete native output before inspecting exit codes. Select-Object
+          # -First on a live native pipeline can stop the producer prematurely.
+          $dism = @(dism.exe /Online /Get-Features /Format:Table /English 2>&1)
+          $dismExit = $LASTEXITCODE
+          if ($dismExit -ne 0) {
+            $dism | ForEach-Object { Write-Host $_ }
+            if ('${{ matrix.os }}' -eq 'windows-2025') {
+              throw "Required DISM inventory failed (exit $dismExit)."
+            }
+            Write-Host "::warning::Server 2022 DISM inventory unavailable (exit $dismExit); live DISM coverage is NOT established on this runner."
+            "Server 2022: DISM inventory unavailable (exit $dismExit). Full live DISM/Capture coverage is required on Server 2025." >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            $dism | Select-Object -First 12 | ForEach-Object { Write-Host $_ }
+          }
+          $sc = @(sc.exe query EventLog 2>&1)
+          if ($LASTEXITCODE -ne 0) { $sc | Write-Host; throw "Service Control Manager недоступен." }
+          $tasks = @(schtasks.exe /Query /FO LIST 2>&1)
+          if ($LASTEXITCODE -ne 0) { $tasks | Write-Host; throw "Task Scheduler недоступен." }
           Write-Host "winget: $winget"
-          Write-Host $dism
-          Write-Host $sc
-          Write-Host $tasks
+          $sc | Select-Object -First 8 | ForEach-Object { Write-Host $_ }
+          $tasks | Select-Object -First 8 | ForEach-Object { Write-Host $_ }
       - name: Проверка read-only System Control snapshot
         if: runner.os == 'Windows'
         shell: pwsh
