@@ -23,6 +23,7 @@ WinState provides safe, declarative management of Windows configuration and deve
 | 2.4.0 | Fleet Observability — release branch | Fleet overview, freshness, journal filtering, and Prometheus textfile export |
 | 2.5.0 | Fleet Dashboard — release branch | Local read-only web dashboard, search, history, and session capability |
 | 2.6.0 | Fleet Deployment | Verifiable deployment configurations, supervision, health diagnostics, and operator runbooks |
+| 2.7.0 | Fleet Operations Hardening | Operational regressions, recovery verification, logging, and resource controls |
 
 ## Engineering invariants
 
