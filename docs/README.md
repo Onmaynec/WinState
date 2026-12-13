@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v2.5.0 — Fleet Dashboard** · User and developer reference.
+**v2.6.0 — Fleet Deployment** · User and developer reference.
 
 [Project home](../README.md) · [Releases](https://github.com/Onmaynec/WinState/releases) · [Roadmap](../ROADMAP.md)
 
@@ -47,6 +47,7 @@ Start by running diagnostics and validating a YAML profile. Review the execution
 - [Terminal UI](TERMINAL_UI.md) — navigation, demo mode, and interface boundaries.
 - [Cyber Nexus & Control Center](CYBER_CONTROL_CENTER.md) — legacy interface and its evolution.
 - [Architecture](ARCHITECTURE.md) — modules, dependencies, and invariants.
+- [Fleet Deployment](FLEET_DEPLOYMENT.md) — agent configuration, diagnostics, bounded execution, and scheduling.
 - [Fleet Dashboard](FLEET_DASHBOARD.md) — local operator dashboard.
 - [Fleet Observability](FLEET_OBSERVABILITY.md) — summaries, queries, and metrics.
 - [Agent Operations](AGENT_OPERATIONS.md) — heartbeat, monitoring, and reliable delivery.
@@ -62,6 +63,7 @@ Start by running diagnostics and validating a YAML profile. Review the execution
 
 | Version | Guide |
 |---|---|
+| 2.6.0 | [Fleet Deployment](releases/v2.6.0.md) |
 | 2.5.0 | [Fleet Dashboard](releases/v2.5.0.md) |
 | 2.4.0 | [Fleet Observability](releases/v2.4.0.md) |
 | 2.3.0 | [Agent Operations](releases/v2.3.0.md) |
