@@ -141,6 +141,12 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $queue.pending) { throw "Acknowledged outbox not empty." }
             $state = dotnet $dll fleet status ci-pc --home $root | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or -not $state.lastHeartbeatAt) { throw "Heartbeat missing." }
+            $overview = dotnet $dll fleet overview 3600 --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $overview.devices -ne 1 -or $overview.recent -ne 1 -or $overview.violation -ne 1) { throw "Fleet overview mismatch." }
+            $matches = dotnet $dll fleet query ci-pc active violation 1 24 --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or @($matches).Count -ne 1) { throw "Fleet query mismatch." }
+            $metrics = dotnet $dll fleet metrics 3600 --home $root | Out-String
+            if ($LASTEXITCODE -ne 0 -or $metrics -notmatch 'winstate_fleet_devices 1' -or $metrics -match 'ci-pc') { throw "Fleet metrics mismatch." }
             $keys = Join-Path $env:RUNNER_TEMP ("winstate-approval-" + [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Path $keys | Out-Null
             try {
