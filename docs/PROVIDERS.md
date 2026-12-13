@@ -4,6 +4,25 @@
 
 Провайдер — изолированный модуль, отвечающий за один класс ресурсов. UI, CLI и storage не должны содержать его системную реализацию.
 
+## Provider SDK — исходный контракт v1
+
+Подключите проект `src/WinState.Domain/WinState.Domain.csproj` из проверенного исходного дерева WinState 1.9.0. Реализуйте `IStateProvider` и, при наличии rollback, `IRollbackProvider`. Версия исходного контракта: `ProviderContract.Version`. Это SDK на уровне исходников; стабильный бинарный ABI, NuGet-пакет и загрузка сторонних DLL пока не предоставляются. Подключение к CLI требует явной интеграции в composition root и собственный mapper/executor.
+
+```csharp
+ProviderContract.ValidateProvider(provider);
+var discovery = await provider.DiscoverAsync(context, cancellationToken);
+ProviderContract.ValidateDiscovery(provider, discovery);
+// При ошибке discovery не планируйте изменения.
+if (discovery.Diagnostics.Any(d => !d.IsWarning ||
+    d.Code.Contains("failed", StringComparison.OrdinalIgnoreCase)))
+    throw new InvalidDataException("Discovery failed.");
+var actions = await provider.PlanAsync(desired, new CurrentProviderState(discovery.Resources),
+    planningContext, cancellationToken);
+ProviderContract.ValidatePlan(provider, actions);
+```
+
+Валидатор проверяет структуру и согласованность заявленных возможностей, но не доказывает отсутствие побочных эффектов, честность risk или качество rollback. Пример минимального провайдера и тесты находятся в `tests/WinState.Apply.Tests/ProductionReadinessTests.cs`. Ядро отдельно валидирует принадлежность ресурса и enum для всех действий при построении execution graph. Cross-provider dependencies проверяет движок.
+
 ## Обязательный жизненный цикл
 
 ```text
