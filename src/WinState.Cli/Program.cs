@@ -64,13 +64,14 @@ internal static class WinStateCli
 
         try
         {
-            var quiet = command is "ui" or "policy" or "readiness";
+            var quiet = command is "ui" or "policy" or "readiness" or "fleet";
             await using var application = WinStateApplication.Create(invocation.HomeOverride, quiet: quiet);
             return command switch
             {
                 "ui" => await UiAsync(application, invocation, cancellationToken),
                 "doctor" => await DoctorAsync(application, cancellationToken),
                 "readiness" => Readiness(application, invocation),
+                "fleet" => await FleetAsync(application, invocation, cancellationToken),
                 "windows" => await WindowsAsync(application, invocation.Arguments, cancellationToken),
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
@@ -103,7 +104,9 @@ internal static class WinStateCli
             or PlatformNotSupportedException
             or JsonException
             or WinState.Domain.Providers.ProcessTerminationException
-            or System.ComponentModel.Win32Exception)
+            or System.ComponentModel.Win32Exception
+            or System.Net.Http.HttpRequestException
+            or System.Net.HttpListenerException)
         {
             Console.Error.WriteLine($"[ОШИБКА] {exception.Message}");
             return 4;
@@ -143,6 +146,38 @@ internal static class WinStateCli
             WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         }));
         return 0;
+    }
+
+    private static async Task<int> FleetAsync(WinStateApplication app, CliInvocation invocation, CancellationToken token)
+    {
+        var args = invocation.Arguments;
+        if (args.Count < 2 || invocation.AssumeYes || invocation.AllowMachine || !invocation.AutomaticRollback ||
+            invocation.Variables.Count != 0) return 2;
+        var store = new FleetStore(Path.Combine(app.Options.HomeDirectory, "fleet"));
+        var credential = Environment.GetEnvironmentVariable("WINSTATE_FLEET_TOKEN");
+        switch (args[1].ToLowerInvariant())
+        {
+            case "register" when args.Count == 4:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN to a random 32-byte hex credential.");
+                var policy = await File.ReadAllBytesAsync(args[3], token);
+                await store.RegisterAsync(args[2], credential!, policy, token);
+                return 0;
+            case "serve" when args.Count == 3 && int.TryParse(args[2], out var port):
+                await FleetTransport.ServeAsync(store, port, token);
+                return 0;
+            case "report" when args.Count == 5:
+                if (!FleetStore.ValidToken(credential)) throw new ArgumentException("Set WINSTATE_FLEET_TOKEN.");
+                var result = await FleetTransport.ReportAsync(new Uri(args[2], UriKind.Absolute), args[3], credential!,
+                    app, args[4], token);
+                Console.WriteLine(JsonSerializer.Serialize(result.Receipt, FleetStore.Json));
+                return result.Assessment.ExitCode;
+            case "list" when args.Count == 3:
+                Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token), FleetStore.Json));
+                return 0;
+            default:
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | list <id>");
+                return 2;
+        }
     }
 
     private static int Readiness(WinStateApplication application, CliInvocation invocation)
@@ -1099,6 +1134,7 @@ internal static class WinStateCli
           winstate doctor [--home <путь>]           Проверить конфигурацию и SQLite
           winstate validate <профиль>               Проверить полный YAML-профиль
           winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
+          winstate fleet register|serve|report|list  Контур управления устройствами
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие

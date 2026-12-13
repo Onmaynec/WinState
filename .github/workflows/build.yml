@@ -103,6 +103,29 @@ jobs:
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- bundle unpack $zip $dest --home $stateHome
           if ($LASTEXITCODE -eq 0) { throw "Existing destination was accepted." }
           exit 0
+      - name: Проверка Fleet (loopback)
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD ".ci-fleet"
+          $env:WINSTATE_FLEET_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          $dll = Join-Path $PWD "src/WinState.Cli/bin/Release/net8.0/winstate.dll"
+          dotnet $dll fleet register ci-pc samples/policies/strict.json --home $root
+          if ($LASTEXITCODE -ne 0) { throw "Fleet registration failed." }
+          $server = Start-Process dotnet -ArgumentList @($dll, 'fleet', 'serve', '18871', '--home', $root) -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            if ($server.HasExited) { throw "Fleet listener failed." }
+            dotnet $dll fleet report http://127.0.0.1:18871/ ci-pc samples/policies/workspace.yaml --home (Join-Path $PWD ".ci-agent")
+            if ($LASTEXITCODE -ne 10) { throw "Expected reported policy violation." }
+            $journal = dotnet $dll fleet list ci-pc --home $root | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or @($journal).Count -ne 1 -or $journal[0].submission.status -ne 'violation') { throw "Fleet journal mismatch." }
+            if (Test-Path (Join-Path $PWD "samples/policies/.sandbox")) { throw "Agent mutated workspace." }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+            Remove-Item Env:WINSTATE_FLEET_TOKEN -ErrorAction SilentlyContinue
+          }
+          exit 0
       - name: Проверка Production Readiness
         shell: pwsh
         run: |
