@@ -64,12 +64,13 @@ internal static class WinStateCli
 
         try
         {
-            var quiet = command is "ui" or "policy";
+            var quiet = command is "ui" or "policy" or "readiness";
             await using var application = WinStateApplication.Create(invocation.HomeOverride, quiet: quiet);
             return command switch
             {
                 "ui" => await UiAsync(application, invocation, cancellationToken),
                 "doctor" => await DoctorAsync(application, cancellationToken),
+                "readiness" => Readiness(application, invocation),
                 "windows" => await WindowsAsync(application, invocation.Arguments, cancellationToken),
                 "validate" => await ValidateAsync(application, invocation.Arguments, invocation.Variables, cancellationToken),
                 "capture" => await CaptureAsync(application, invocation.Arguments, cancellationToken),
@@ -142,6 +143,19 @@ internal static class WinStateCli
             WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         }));
         return 0;
+    }
+
+    private static int Readiness(WinStateApplication application, CliInvocation invocation)
+    {
+        if (invocation.Arguments.Count != 1 || invocation.AssumeYes || invocation.AllowMachine ||
+            !invocation.AutomaticRollback || invocation.Variables.Count != 0)
+        {
+            Console.Error.WriteLine("Использование: winstate readiness [--home <path>]");
+            return 2;
+        }
+        var report = ReadinessAudit.Inspect(application.Options, application.RegisteredApplyProviders);
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return report.ExitCode;
     }
 
     private static async Task<int> DoctorAsync(WinStateApplication application, CancellationToken cancellationToken)
@@ -1085,6 +1099,7 @@ internal static class WinStateCli
           winstate doctor [--home <путь>]           Проверить конфигурацию и SQLite
           winstate validate <профиль>               Проверить полный YAML-профиль
           winstate capture <снимок.yaml> [название] [--windows-settings] Создать YAML-снимок
+          winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие
           winstate policy watch <policy.json> <профиль> <секунды> <запуски>  Мониторинг

@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v1.8.0 — Policies & Automation** · справочник пользователя и разработчика.
+**v1.9.0 — Production Readiness** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -47,6 +47,7 @@
 - [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
 - [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — прежний интерфейс и обновления.
 - [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
+- [Эксплуатационная готовность](PRODUCTION_READINESS.md) — аудит, коды возврата и матрица приёмки.
 - [Контракты провайдеров](PROVIDERS.md) — реализация новых ресурсов.
 - [План реализации](IMPLEMENTATION_PLAN.md) — история этапов и дальнейшее развитие.
 - [Участие в разработке](../CONTRIBUTING.md) — требования к изменениям и тестам.
@@ -55,6 +56,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 1.9.0 | [Production Readiness](releases/v1.9.0.md) |
 | 1.8.0 | [Policies & Automation](releases/v1.8.0.md) |
 | 1.7.0 | [Supply Chain Security](releases/v1.7.0.md) |
 | 1.6.0 | [Portable Environment](releases/v1.6.0.md) |
