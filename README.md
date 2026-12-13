@@ -2,7 +2,7 @@
 
 ![WinState](assets/winstate-logo.webp)
 
-**v1.7.0 — Supply Chain Security** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
+**v1.8.0 — Policies & Automation** · безопасное декларативное управление конфигурацией Windows и рабочим окружением как кодом.
 
 WinState сохраняет настройки компьютера в YAML-профиле, сравнивает желаемое состояние с фактическим, строит план изменений и применяет его после явного подтверждения. Результат каждого действия проверяется; для обратимых операций предусмотрены контрольные точки и восстановление.
 
@@ -54,6 +54,16 @@ dotnet run --project src/WinState.Cli -- --help
 ```
 
 Далее команды показаны как `winstate` — это исполняемый файл из релиза, доступный через PATH. Если он не добавлен в PATH, используйте `.\winstate.exe` или `dotnet run --project src/WinState.Cli --`.
+
+## Policies & Automation — v1.8.0
+
+```powershell
+winstate policy validate samples/policies/strict.json
+winstate policy check samples/policies/strict.json samples/policies/workspace.yaml
+winstate policy watch samples/policies/strict.json samples/policies/workspace.yaml 60 5
+```
+
+Проверки возвращают JSON и коды соответствия, не применяют профиль; периодический мониторинг выполняется в текущем процессе. Снимок истории требует отдельной команды и разрешения политики. [Руководство](docs/POLICIES_AUTOMATION.md) · [Изменения 1.8.0](docs/releases/v1.8.0.md).
 
 ## Supply Chain Security — v1.7.0
 

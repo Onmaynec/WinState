@@ -103,6 +103,22 @@ jobs:
           dotnet run --project src/WinState.Cli --configuration Release --no-build -- bundle unpack $zip $dest --home $stateHome
           if ($LASTEXITCODE -eq 0) { throw "Existing destination was accepted." }
           exit 0
+      - name: Проверка Policies & Automation
+        shell: pwsh
+        run: |
+          $root = Join-Path $PWD ".ci-policy"
+          $policy = Join-Path $PWD "samples/policies/strict.json"
+          $profile = Join-Path $PWD "samples/policies/workspace.yaml"
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- policy validate $policy --home $root
+          if ($LASTEXITCODE -ne 0) { throw "Policy validation failed." }
+          $output = dotnet run --project src/WinState.Cli --configuration Release --no-build -- policy check $policy $profile --home $root
+          if ($LASTEXITCODE -ne 10) { throw "Expected policy violation." }
+          if (($output | ConvertFrom-Json).status -ne "violation") { throw "Incorrect policy JSON." }
+          if (Test-Path (Join-Path $PWD "samples/policies/.sandbox")) { throw "Policy mutated workspace." }
+          dotnet run --project src/WinState.Cli --configuration Release --no-build -- policy record $policy $profile --home $root
+          if ($LASTEXITCODE -ne 4) { throw "Snapshot was not denied." }
+          if (Test-Path (Join-Path $root "snapshots/history")) { throw "Unauthorized snapshot history." }
+          exit 0
       - name: Проверка Forge 2.0
         shell: pwsh
         run: |
