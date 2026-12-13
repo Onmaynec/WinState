@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.6.0] — 2026-12-13
+
+- Versioned strict agent deployment JSON, bounded file size and canonical HTTPS/loopback origin.
+- Config init/check, authenticated read-only policy probe, configured foreground watch.
+- No credentials in configuration; explicit runtime environment injection.
+- Windows Task Scheduler runbook, regression tests and loopback CLI coverage.
+
 ## [2.5.0] — 2026-12-13
 
 - Local read-only browser dashboard: fleet statistics, search, contact/assessment filters, active and archived report history.
