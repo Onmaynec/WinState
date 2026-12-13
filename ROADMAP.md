@@ -21,7 +21,8 @@ WinState — безопасное декларативное управлени�
 | 2.2.0 | Approved profiles (ветка релиза) | Подписанный device-bound bundle, монотонные ревизии, доставка и staged review |
 | 2.3.0 | Agent Operations (ветка релиза) | Foreground watch, heartbeat, durable outbox, idempotent receipt, диагностика |
 | 2.4.0 | Fleet Observability (ветка релиза) | Сводный обзор, freshness, фильтрация журналов и Prometheus textfile export |
-| 2.5.0 | Fleet Dashboard | Локальная панель оператора, обзор устройств и история отчётов |
+| 2.5.0 | Fleet Dashboard (ветка релиза) | Локальная read-only веб-панель, поиск, история и session capability |
+| 2.6.0 | Fleet Deployment | Проверяемые конфигурации развёртывания, supervision, health diagnostics и operator runbooks |
 
 ## Инварианты
 

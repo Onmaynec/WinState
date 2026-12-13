@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.5.0] — 2026-12-13
+
+- Local read-only browser dashboard: fleet statistics, search, contact/assessment filters, active and archived report history.
+- Dedicated loopback listener, per-process random capability, fixed-time bearer checks, strict Host/Origin checks and CSP.
+- Embedded HTML/CSS/JS without external dependencies or remote administrative actions.
+- Security unit tests and authenticated HTTP smoke coverage.
+
 ## [2.4.0] — 2026-12-13
 
 - Local fleet overview with independent heartbeat freshness and current-revision active assessment.

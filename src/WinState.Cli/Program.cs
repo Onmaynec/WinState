@@ -183,6 +183,12 @@ internal static class WinStateCli
                     credential!, args[4], Path.Combine(app.Options.HomeDirectory, "approved"), token);
                 Console.WriteLine(JsonSerializer.Serialize(fetched, FleetStore.Json));
                 return 0;
+            case "dashboard" when args.Count == 4:
+                if (!int.TryParse(args[2], out var dashboardPort) || dashboardPort is < 1024 or > 65535 ||
+                    !int.TryParse(args[3], out var dashboardFreshness) || dashboardFreshness is < 10 or > 604800) return 2;
+                await FleetDashboard.ServeAsync(store, dashboardPort, dashboardFreshness,
+                    url => Console.WriteLine(url), token);
+                return 0;
             case "overview" when args.Count == 3:
             case "metrics" when args.Count == 3:
                 if (!int.TryParse(args[2], out var freshness) || freshness is < 10 or > 604800) return 2;
@@ -244,7 +250,7 @@ internal static class WinStateCli
                 Console.WriteLine(JsonSerializer.Serialize(await store.ListAsync(args[2], token, args.Count == 4), FleetStore.Json));
                 return 0;
             default:
-                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id> | overview/metrics <freshnessSeconds> | query <id> <active|archived> <status|all> <limit> <hours|0>");
+                Console.Error.WriteLine("fleet register <id> <policy.json> | serve <port> | report <origin> <id> <local-profile> | devices | status <id> | rotate/revoke <id> | assign <id> <policy.json> | archive <id> <days> | list <id> [--archived] | approve <id> <revision> <bundle.zip> <private.pem> <new.wsa> | publish/stage <id> <file.wsa> <public.pem> | fetch <origin> <id> <public.pem> | watch <origin> <id> <profile> <seconds> <runs> | agent-status <origin> <id> | overview/metrics <freshnessSeconds> | query <id> <active|archived> <status|all> <limit> <hours|0> | dashboard <port> <freshnessSeconds>");
                 return 2;
         }
     }
@@ -1208,6 +1214,7 @@ internal static class WinStateCli
           winstate fleet approve|publish|fetch|stage  Подписанные профили; без apply
           winstate fleet watch|agent-status           Цикл наблюдения и очередь
           winstate fleet overview|metrics|query       Сводка, метрики, поиск отчётов
+          winstate fleet dashboard <port> <seconds>    Локальная веб-панель
           winstate readiness                        Структурная проверка готовности (JSON)
           winstate policy validate <policy.json>     Проверить политику
           winstate policy check|record <policy.json> <профиль>  Проверить соответствие
