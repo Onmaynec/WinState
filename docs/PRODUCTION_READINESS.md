@@ -32,3 +32,7 @@ JSON schemaVersion 1: версия WinState, версия контракта, п
 [SDK](PROVIDERS.md) · [Безопасность](SECURITY.md) · [Дорожная карта](../ROADMAP.md)
 
 Windows Server 2022 hosted runner не содержит WinGet: WinGet-зависимые вертикальные Capture/Drift и extended Capture выполняются на Server 2025. Остальные Windows-проверки остаются в обеих ветках матрицы. Это не подтверждает поддержку WinGet на Server 2022.
+
+### Разделение покрытия CI Windows
+
+Server 2025 — обязательный полный live-профиль (WinGet, DISM, Capture/Drift и Windows Settings). Server 2022 — дополнительная матрица совместимости: сборка, unit tests, CLI, Workspace, Windows Settings, System Control, Environment, SQLite и релизный пакет. DISM на Server 2022 выполняется диагностически с полным выводом и кодом завершения; если inventory недоступен, workflow явно публикует warning и summary, не заявляя live DISM coverage. Ошибка DISM на Server 2025 остаётся блокирующей. Сборки, unit tests и остальные интеграционные проверки не отключаются. Успешный CI не доказывает работу DISM/WinGet на Server 2022.
