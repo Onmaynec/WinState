@@ -1,17 +1,17 @@
-# Политика безопасности WinState
+# WinState Security Policy
 
-WinState изменяет конфигурацию Windows и рабочего окружения только после построения плана и явного подтверждения. Обратимые операции используют контрольные точки и проверку результата; необратимые изменения требуют отдельного разрешения.
+WinState modifies Windows and workspace configuration only after building a plan and receiving explicit confirmation. Reversible operations use checkpoints and result verification. Irreversible changes require separate authorization.
 
-## Сообщение об уязвимости
+## Reporting a vulnerability
 
-Не публикуйте сведения об уязвимостях или реальные секреты в открытых Issues. Используйте [GitHub Security Advisories](https://github.com/Onmaynec/WinState/security/advisories).
+Do not disclose vulnerability details or real secrets in public issues. Use [GitHub Security Advisories](https://github.com/Onmaynec/WinState/security/advisories).
 
-Укажите затронутую версию, сценарий, ожидаемое влияние и безопасный способ воспроизведения. Не прикладывайте токены, пароли, закрытые ключи или журналы с конфиденциальными данными.
+Please include the affected version, the relevant scenario, the expected impact, and a safe reproduction method. Do not attach tokens, passwords, private keys, or logs containing confidential data.
 
-## Границы гарантий
+## Security boundaries
 
-- Используйте доверенные профили и проверяйте план до применения.
-- Резервные точки WinState не заменяют полноценную резервную копию Windows.
-- Откат не гарантирует отмену необратимых действий или изменений сторонних программ.
+- Use trusted profiles and review every plan before applying it.
+- WinState checkpoints are not a substitute for a complete Windows backup.
+- Rollback cannot guarantee reversal of irreversible operations or changes made by third-party software.
 
-Подробная [модель безопасности](docs/SECURITY.md).
+See the detailed [security model](docs/SECURITY.md).
