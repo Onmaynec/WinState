@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.2.0] — 2026-12-13
+
+- Signed approved source bundles: ECDSA P-256, device binding, monotonic revisions, explicit trusted public key.
+- Fleet approve/publish/fetch/stage; authenticated delivery over existing HTTPS deployment, bounded packages.
+- Atomic staging and source graph validation; replay/rollback rejection against retained local ledger. No unattended apply.
+- Regression tests for wrong key, tampering, device mismatch and old revisions; operational guide.
+
 ## [2.1.0] — 2026-12-13
 
 - Локальное управление Fleet: devices/status, rotate/revoke, assign, archive/list --archived.

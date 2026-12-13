@@ -26,6 +26,7 @@ public sealed class FleetStore(string directory)
     {
         public bool Revoked { get; init; }
     }
+    public string ApprovalRoot => Path.Combine(_root, "approved-profiles");
     public const int MaxPolicyBytes = 65536;
     public const int MaxSubmissionBytes = 8192;
     public const int MaxReports = 1000;

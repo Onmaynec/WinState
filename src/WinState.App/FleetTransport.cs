@@ -55,6 +55,19 @@ public static class FleetTransport
         object result;
         if (request.HttpMethod == "GET" && parts[4] == "policy")
             result = await store.GetAssignmentAsync(device, credential, ct);
+        else if (request.HttpMethod == "GET" && parts[4] == "approved")
+        {
+            _ = await store.GetAssignmentAsync(device, credential, ct);
+            byte[] package;
+            try { package = await ApprovedProfiles.GetLatestAsync(store.ApprovalRoot, device, ct); }
+            catch (FileNotFoundException) { context.Response.StatusCode = 404; return; }
+            _ = await store.GetAssignmentAsync(device, credential, ct);
+            context.Response.ContentType = "application/octet-stream";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.ContentLength64 = package.Length;
+            await context.Response.OutputStream.WriteAsync(package, ct);
+            return;
+        }
         else if (request.HttpMethod == "POST" && parts[4] == "reports")
         {
             // Authenticate before reading a body. Chunked or oversized bodies are not supported.
@@ -79,6 +92,30 @@ public static class FleetTransport
         context.Response.Headers["Cache-Control"] = "no-store";
         context.Response.ContentLength64 = bytes.Length;
         await context.Response.OutputStream.WriteAsync(bytes, ct);
+    }
+
+    public static async Task<ApprovedProfileReceipt> FetchApprovedAsync(Uri endpoint, string device, string credential,
+        string publicKey, string stagingRoot, CancellationToken ct)
+    {
+        ValidateEndpoint(endpoint, device, credential);
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(60), MaxResponseContentBufferSize = ApprovedProfiles.MaxPackage
+        };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        using var response = await client.GetAsync($"v2/devices/{device}/approved", ct);
+        response.EnsureSuccessStatusCode();
+        var package = await response.Content.ReadAsByteArrayAsync(ct);
+        return await ApprovedProfiles.StageAsync(stagingRoot, device, package, publicKey, ct);
+    }
+
+    private static void ValidateEndpoint(Uri endpoint, string device, string credential)
+    {
+        if (!FleetStore.ValidDevice(device) || !FleetStore.ValidToken(credential) || !endpoint.IsAbsoluteUri ||
+            endpoint.UserInfo.Length != 0 || endpoint.AbsolutePath != "/" || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
+            !(endpoint.Scheme == "https" || (endpoint.Scheme == "http" && endpoint.Host == "127.0.0.1")))
+            throw new ArgumentException("Use an HTTPS origin or explicit local 127.0.0.1 HTTP for testing.");
     }
 
     public static async Task<(FleetReceipt Receipt, PolicyAssessment Assessment)> ReportAsync(

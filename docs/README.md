@@ -2,7 +2,7 @@
 
 ![WinState](../assets/winstate-logo.webp)
 
-**v2.1.0 — Fleet Lifecycle** · справочник пользователя и разработчика.
+**v2.2.0 — Approved Profiles** · справочник пользователя и разработчика.
 
 [Главная страница проекта](../README.md) · [Релизы](https://github.com/Onmaynec/WinState/releases) · [Дорожная карта](../ROADMAP.md)
 
@@ -47,6 +47,7 @@
 - [Terminal UI](TERMINAL_UI.md) — управление, demo mode и границы интерфейса.
 - [Cyber Nexus и Control Center](CYBER_CONTROL_CENTER.md) — прежний интерфейс и обновления.
 - [Архитектура](ARCHITECTURE.md) — модули, зависимости и инварианты.
+- [Approved Profiles](APPROVED_PROFILES.md) — подписанные комплекты и безопасная доставка.
 - [Fleet Lifecycle](FLEET_LIFECYCLE.md) — ревизии, credentials, архив и эксплуатация.
 - [Distributed Infrastructure](DISTRIBUTED_INFRASTRUCTURE.md) — регистрация, мониторинг и журнал устройств.
 - [Эксплуатационная готовность](PRODUCTION_READINESS.md) — аудит, коды возврата и матрица приёмки.
@@ -58,6 +59,7 @@
 
 | Версия | Руководство |
 |---|---|
+| 2.2.0 | [Approved Profiles](releases/v2.2.0.md) |
 | 2.1.0 | [Fleet Lifecycle](releases/v2.1.0.md) |
 | 2.0.0 | [Distributed Infrastructure](releases/v2.0.0.md) |
 | 1.9.0 | [Production Readiness](releases/v1.9.0.md) |
