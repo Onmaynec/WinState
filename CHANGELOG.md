@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.4.0] — 2026-12-13
+
+- Local fleet overview with independent heartbeat freshness and current-revision active assessment.
+- Filtered bounded journal queries by status, time window and archive scope.
+- Prometheus text exposition with aggregate gauges, no device labels or credential data.
+- Regression tests for stale/future evidence, revocation, archiving, empty fleet and CLI smoke.
+
 ## [2.3.0] — 2026-12-13
 
 - Agent watch with bounded intervals/cycles, authenticated heartbeat and current revision freshness.

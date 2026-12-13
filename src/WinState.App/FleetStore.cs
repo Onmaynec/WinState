@@ -237,6 +237,11 @@ public sealed class FleetStore(string directory)
     public async Task<FleetDeviceStatus> StatusAsync(string device, CancellationToken ct)
     {
         using var gate = Lock(device);
+        return await StatusUnlockedAsync(device, ct);
+    }
+
+    private async Task<FleetDeviceStatus> StatusUnlockedAsync(string device, CancellationToken ct)
+    {
         var registration = await ReadRegistrationAsync(device, ct);
         return new(device, registration.Assignment.Revision, registration.Revoked, registration.Assignment.PolicySha256,
             ReportFiles(ReportDirectory(device, false)).Take(MaxReports + 1).Count(),
@@ -244,20 +249,82 @@ public sealed class FleetStore(string directory)
         { LastHeartbeatAt = await LastHeartbeatAsync(device, registration.Assignment.Revision, ct) };
     }
 
-    public async Task<IReadOnlyList<FleetDeviceStatus>> DevicesAsync(CancellationToken ct)
+    private IEnumerable<string> DeviceIds()
     {
         SnapshotFiles.RejectLinks(_root);
-        if (!Directory.Exists(_root)) return [];
-        var statuses = new List<FleetDeviceStatus>();
+        if (!Directory.Exists(_root)) yield break;
         foreach (var path in Directory.EnumerateDirectories(_root, "device-*").OrderBy(p => p, StringComparer.Ordinal))
         {
-            ct.ThrowIfCancellationRequested();
             var name = Path.GetFileName(path);
             if (!name.StartsWith("device-", StringComparison.Ordinal) || !ValidDevice(name[7..]))
                 throw new InvalidDataException("Invalid device directory.");
-            statuses.Add(await StatusAsync(name[7..], ct));
+            yield return name[7..];
+        }
+    }
+
+    public async Task<IReadOnlyList<FleetDeviceStatus>> DevicesAsync(CancellationToken ct)
+    {
+        var statuses = new List<FleetDeviceStatus>();
+        foreach (var device in DeviceIds())
+        {
+            ct.ThrowIfCancellationRequested();
+            statuses.Add(await StatusAsync(device, ct));
         }
         return statuses;
+    }
+
+    public async Task<FleetOverview> OverviewAsync(int freshnessSeconds, CancellationToken ct)
+    {
+        FleetObservability.ValidateFreshness(freshnessSeconds);
+        var rows = new List<FleetObservation>();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var device in DeviceIds())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (rows.Count >= FleetObservability.MaxDevices)
+                throw new InvalidOperationException("Fleet overview device limit exceeded.");
+            using var gate = Lock(device);
+            var status = await StatusUnlockedAsync(device, ct);
+            if (status.ActiveReports > MaxReports || status.ArchivedReports > MaxArchivedReports)
+                throw new InvalidDataException("Device report quota exceeded.");
+            // Overview intentionally scans the active journal only. Archived observations
+            // are historical and cannot silently turn an empty active journal into current evidence.
+            FleetJournalEntry? latest = null;
+            foreach (var file in ReportFiles(ReportDirectory(device, false)).Take(MaxReports + 1))
+            {
+                ct.ThrowIfCancellationRequested();
+                var entry = await ReadEntryAsync(file, device, ct);
+                FleetObservability.ValidateEntry(entry);
+                if (entry.Submission.Revision != status.Revision || entry.Submission.PolicySha256 != status.PolicySha256)
+                    continue;
+                if (latest is null || FleetObservability.NewestFirst.Compare(entry, latest) < 0) latest = entry;
+            }
+            rows.Add(FleetObservability.Classify(status, latest, now, freshnessSeconds));
+        }
+        return FleetObservability.Summarize(rows, now, freshnessSeconds);
+    }
+
+    public async Task<IReadOnlyList<FleetJournalEntry>> QueryAsync(string device, bool archived, string status,
+        DateTimeOffset? since, int limit, CancellationToken ct)
+    {
+        FleetObservability.ValidateQuery(status, limit);
+        using var gate = Lock(device);
+        _ = await ReadRegistrationAsync(device, ct);
+        var max = archived ? MaxArchivedReports : MaxReports;
+        var selected = new SortedSet<FleetJournalEntry>(FleetObservability.NewestFirst);
+        var scanned = 0;
+        foreach (var file in ReportFiles(ReportDirectory(device, archived)).Take(max + 1))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++scanned > max) throw new InvalidDataException("Device report quota exceeded.");
+            var entry = await ReadEntryAsync(file, device, ct);
+            FleetObservability.ValidateEntry(entry);
+            if ((status != "all" && entry.Submission.Status != status) ||
+                (since.HasValue && entry.Receipt.ReceivedAt < since.Value)) continue;
+            selected.Add(entry);
+            if (selected.Count > limit) selected.Remove(selected.Max!);
+        }
+        return selected.ToArray();
     }
 
     public async Task<FleetReceipt> AcceptAsync(string device, string token, FleetSubmission submission, CancellationToken ct)
