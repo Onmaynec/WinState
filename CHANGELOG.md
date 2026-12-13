@@ -2,6 +2,13 @@
 
 Все заметные изменения WinState документируются в этом файле.
 
+## [2.0.0] — 2026-12-13
+
+- Fleet protocol v1: локальная регистрация, per-device credential, выдача политики с SHA-256, агрегированный отчёт и durable журнал.
+- CLI fleet register/serve/report/list; loopback listener, HTTPS для удалённого клиента, запрет redirect, лимиты запросов и повторной записи.
+- Read-only агент: использует локальный доверенный профиль, не принимает удалённые команды или apply.
+- Тесты авторизации, целостности и журнала; документация границ доверия и CI smoke.
+
 ## [1.9.0] — 2026-12-13
 
 - Provider Contract v1: структурные проверки discovery, identity, capability, ownership и plan; без динамической загрузки.
